@@ -22,7 +22,7 @@ Never commit real tokens or API keys to GitHub, and never send them in chat. Add
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. Add a bot and copy its token directly into your hosting provider's secret environment variable named `DISCORD_TOKEN`.
 3. Under **Bot → Privileged Gateway Intents**, enable **Message Content Intent**.
-4. Invite the bot with the `bot` scope and the permissions to View Channels, Send Messages, and Read Message History.
+4. Invite the bot with both `bot` and `applications.commands` scopes, plus the permissions to View Channels, Send Messages, and Read Message History.
 5. Enable Developer Mode in Discord, right-click the dedicated AI chat channel, and copy its ID. Save it as `AI_CHANNEL_ID`.
 
 ## Gemini setup
@@ -48,7 +48,8 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Automatically replies only in the configured channel.
 - Ignores bot messages and webhooks.
 - Saves separate conversation history and AI mode preferences per user in SQLite.
-- Any member can use `.ai character "name"` to set a personal AI persona; `.ai character` shows it and `.ai character off` resets it. Character choices are stored separately per user in SQLite.
+- Any member can use `/ai character` to view or set a personal AI persona (enter `off` to reset it). Character choices are stored separately per user in SQLite.
+- Any member can use `/ai imagine` to generate an image from a prompt.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
 - Understands image attachments (up to 8 MB each; up to four images per message).
