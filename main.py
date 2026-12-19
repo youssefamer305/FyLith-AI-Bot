@@ -12,6 +12,7 @@ from pathlib import Path
 
 import aiohttp
 import discord
+from discord import app_commands
 from aiohttp import web
 from google import genai
 from google.genai import types
@@ -77,6 +78,7 @@ db.commit()
 intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
 ai = genai.Client(api_key=GEMINI_API_KEY)
 histories = defaultdict(list)
 user_locks = defaultdict(asyncio.Lock)
@@ -508,22 +510,104 @@ async def generate_reply(user_id, display_name, message):
     return answer
 
 
+class AICommands(app_commands.Group):
+    def __init__(self):
+        super().__init__(name="ai", description="FyLith AI commands")
+
+    @app_commands.command(name="character", description="Choose or reset your personal AI character")
+    @app_commands.describe(name="Character name, or type off to reset")
+    async def character(self, interaction: discord.Interaction, name: str = ""):
+        value = name.strip()
+        if not value:
+            current = get_character(interaction.user.id)
+            if current:
+                await interaction.response.send_message(
+                    f"Your current character is **{discord.utils.escape_markdown(current)}**. Run /ai character with a new name, or use off to reset.",
+                    ephemeral=True,
+                )
+            else:
+                await interaction.response.send_message(
+                    'You are using the default FyLith AI personality. Try /ai character name: lofi',
+                    ephemeral=True,
+                )
+            return
+
+        if value.lower() in ("off", "none", "reset", "default"):
+            clear_character(interaction.user.id)
+            await interaction.response.send_message(
+                "Your character has been turned off. Back to the default FyLith AI personality.",
+                ephemeral=True,
+            )
+            return
+        if len(value) > 60 or any(ord(char) < 32 for char in value):
+            await interaction.response.send_message("Character names must be 1-60 characters long.", ephemeral=True)
+            return
+
+        set_character(interaction.user.id, value)
+        await interaction.response.send_message(
+            f"Your character is now **{discord.utils.escape_markdown(value)}**. I will use this persona in your future conversations.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="imagine", description="Generate an AI image from a description")
+    @app_commands.describe(prompt="Describe the image you want")
+    async def imagine(self, interaction: discord.Interaction, prompt: str):
+        prompt = prompt.strip()
+        if not prompt:
+            await interaction.response.send_message("Please provide an image description.", ephemeral=True)
+            return
+        if len(prompt) > 1500:
+            await interaction.response.send_message("Please keep the image description under 1,500 characters.", ephemeral=True)
+            return
+
+        await interaction.response.defer(thinking=True)
+        try:
+            response = await ai.aio.models.generate_content(
+                model=IMAGE_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(response_modalities=["TEXT", "IMAGE"]),
+            )
+            image_data = None
+            image_mime = "image/png"
+            for candidate in (getattr(response, "candidates", None) or []):
+                content = getattr(candidate, "content", None)
+                for part in (getattr(content, "parts", None) or []):
+                    inline_data = getattr(part, "inline_data", None)
+                    if inline_data and getattr(inline_data, "data", None):
+                        image_data = inline_data.data
+                        image_mime = getattr(inline_data, "mime_type", None) or image_mime
+                        break
+                if image_data:
+                    break
+            if not image_data:
+                await interaction.followup.send("I couldn't generate an image for that prompt. Try describing it differently.")
+                return
+            extension = "jpg" if "jpeg" in image_mime else "png"
+            image_file = discord.File(BytesIO(image_data), filename=f"fylith-generated.{extension}")
+            await interaction.followup.send(content="**Here's your generated image.**", file=image_file)
+        except Exception:
+            log.exception("Slash-command image generation failed")
+            await interaction.followup.send(
+                "Image generation failed. The image model may be unavailable or your Gemini API quota may not allow it."
+            )
+
+
+tree.add_command(AICommands())
+
+
 @client.event
 async def on_ready():
+    try:
+        synced = await tree.sync()
+        log.info("Synced %s global application commands.", len(synced))
+    except Exception:
+        log.exception("Failed to sync Discord application commands")
     log.info("Logged in as %s (%s)", client.user, client.user.id)
 
 
 @client.event
 async def on_message(message):
     if message.author.bot or message.webhook_id is not None:
-        return
-
-    if re.fullmatch(r"\.ai\s+character(?:\s+.*)?", message.content.strip(), flags=re.IGNORECASE | re.DOTALL):
-        await handle_ai_character_command(message)
-        return
-
-    if message.content.strip().lower().startswith(".ai imagine"):
-        await handle_image_command(message)
         return
 
     if message.content.strip().lower() == ".ym" or message.content.strip().lower().startswith(".ym "):
