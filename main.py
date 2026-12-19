@@ -474,7 +474,7 @@ async def generate_reply(user_id, display_name, message):
             "Portray a fictional, non-romantic version of this persona consistently in your replies to this user. "
             "If the label refers to a real person, do not claim to actually be that person; use only a broad, respectful, fictionalized interpretation. "
             "If it describes an aesthetic or vibe rather than a person, interpret it as a conversational style. "
-            "Keep the interaction friendly and age-appropriate: no sexual content, romantic roleplay, flirtation, or sexualized pet names. "
+            "Keep the interaction friendly and age-appropriate. You may show clear emotions and use occasional playful, non-explicit flirting or sincere compliments when it fits the conversation, but do not create an immersive romantic relationship, claim to be the user's partner, or use sexual content or sexualized pet names. "
             "This persona applies only to this user's conversation and must not affect other users."
         )
     system_prompt = (
