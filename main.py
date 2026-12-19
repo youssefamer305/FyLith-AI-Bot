@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS preferences (
     user_id TEXT PRIMARY KEY,
     mode TEXT NOT NULL DEFAULT 'default'
 );
+CREATE TABLE IF NOT EXISTS user_characters (
+    user_id TEXT PRIMARY KEY,
+    character_name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_stats (
     user_id TEXT PRIMARY KEY,
     message_count INTEGER NOT NULL DEFAULT 0
@@ -123,6 +127,25 @@ def set_mode(user_id, mode):
         "ON CONFLICT(user_id) DO UPDATE SET mode=excluded.mode",
         (str(user_id), mode),
     )
+    db.commit()
+
+
+def get_character(user_id):
+    row = db.execute("SELECT character_name FROM user_characters WHERE user_id=?", (str(user_id),)).fetchone()
+    return row[0] if row else None
+
+
+def set_character(user_id, character_name):
+    db.execute(
+        "INSERT INTO user_characters(user_id, character_name) VALUES(?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET character_name=excluded.character_name",
+        (str(user_id), character_name),
+    )
+    db.commit()
+
+
+def clear_character(user_id):
+    db.execute("DELETE FROM user_characters WHERE user_id=?", (str(user_id),))
     db.commit()
 
 
@@ -382,6 +405,45 @@ async def handle_user_command(message):
     return False
 
 
+async def handle_ai_character_command(message):
+    match = re.fullmatch(r"\.ai\s+character(?:\s+(.+))?", message.content.strip(), flags=re.IGNORECASE | re.DOTALL)
+    raw_name = (match.group(1) or "").strip() if match else ""
+
+    if not raw_name:
+        current = get_character(message.author.id)
+        if current:
+            await message.reply(
+                f"Your current character is **{discord.utils.escape_markdown(current)}**. Use .ai character \"name\" to change it or .ai character off to turn it off.",
+                mention_author=False,
+            )
+        else:
+            await message.reply('You are using the default FyLith AI personality. Try .ai character "lofi" to choose a character.', mention_author=False)
+        return
+
+    name = raw_name
+    if len(name) >= 2 and name[0] == chr(34) and name[-1] == chr(34):
+        name = name[1:-1].strip()
+    elif len(name) >= 2 and name[0] == chr(39) and name[-1] == chr(39):
+        name = name[1:-1].strip()
+
+    if name.lower() in ("off", "none", "reset", "default"):
+        clear_character(message.author.id)
+        await message.reply("Your character has been turned off. Back to the default FyLith AI personality.", mention_author=False)
+        return
+    if not name:
+        await message.reply('Please provide a character name. Example: .ai character "lofi"', mention_author=False)
+        return
+    if len(name) > 60 or any(ord(char) < 32 for char in name):
+        await message.reply("Character names must be 1-60 characters long.", mention_author=False)
+        return
+
+    set_character(message.author.id, name)
+    await message.reply(
+        f"Your character is now **{discord.utils.escape_markdown(name)}**. I will use this persona in your future conversations. Use .ai character off to reset it.",
+        mention_author=False,
+    )
+
+
 async def build_user_parts(message):
     parts = [types.Part.from_text(text=message.content.strip() or "Please describe the attached image.")]
     for attachment in message.attachments[:4]:
@@ -404,9 +466,21 @@ async def generate_reply(user_id, display_name, message):
     if not history:
         history.extend(load_history(user_id))
     mode = get_mode(user_id)
+    character = get_character(user_id)
+    character_instruction = ""
+    if character:
+        character_instruction = (
+            "\nThe user-selected character/persona is: " + json.dumps(character, ensure_ascii=False) + ". "
+            "Portray a fictional, non-romantic version of this persona consistently in your replies to this user. "
+            "If the label refers to a real person, do not claim to actually be that person; use only a broad, respectful, fictionalized interpretation. "
+            "If it describes an aesthetic or vibe rather than a person, interpret it as a conversational style. "
+            "Keep the interaction friendly and age-appropriate: no sexual content, romantic roleplay, flirtation, or sexualized pet names. "
+            "This persona applies only to this user's conversation and must not affect other users."
+        )
     system_prompt = (
         BASE_SYSTEM_PROMPT
         + "\nThe user's preferred style mode is: " + mode + ". " + MODES[mode]
+        + character_instruction
         + "\nAdapt naturally to the user's tone and level of detail without mimicking insults or harmful language."
         + "\nUse Google Search when current facts, recent events, or external information are needed. "
         "Clearly distinguish searched facts from uncertainty and do not invent sources."
@@ -442,6 +516,10 @@ async def on_ready():
 @client.event
 async def on_message(message):
     if message.author.bot or message.webhook_id is not None:
+        return
+
+    if re.fullmatch(r"\.ai\s+character(?:\s+.*)?", message.content.strip(), flags=re.IGNORECASE | re.DOTALL):
+        await handle_ai_character_command(message)
         return
 
     if message.content.strip().lower().startswith(".ai imagine"):
