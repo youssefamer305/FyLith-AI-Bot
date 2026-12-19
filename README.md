@@ -1,1 +1,60 @@
-# FyLith-AI-Bot
+# FyLith AI Bot
+
+A Python Discord bot that automatically replies in one dedicated channel using the Google Gemini API.
+
+## Required environment variables
+
+- `DISCORD_TOKEN`: your bot token from the Discord Developer Portal.
+- `GEMINI_API_KEY`: your key from Google AI Studio. Free-tier access and quotas depend on Google's current account and model eligibility.
+- `AI_CHANNEL_ID`: ID of the Discord channel where the bot should answer.
+
+Optional:
+- `GEMINI_MODEL`: defaults to `gemini-3.5-flash-lite`.
+- `BOT_DB_PATH`: defaults to `data/bot.db`; use a persistent disk path on hosts that support persistent storage.
+- `MAX_HISTORY_TURNS`: defaults to `8`.
+- `MAX_OUTPUT_TOKENS`: defaults to `700`.
+- `SYSTEM_PROMPT`: custom assistant instructions.
+
+Never commit real tokens or API keys to GitHub, and never send them in chat. Add them only through your hosting provider's private environment-variable settings.
+
+## Discord setup
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Add a bot and copy its token directly into your hosting provider's secret environment variable named `DISCORD_TOKEN`.
+3. Under **Bot → Privileged Gateway Intents**, enable **Message Content Intent**.
+4. Invite the bot with the `bot` scope and the permissions to View Channels, Send Messages, and Read Message History.
+5. Enable Developer Mode in Discord, right-click the dedicated AI chat channel, and copy its ID. Save it as `AI_CHANNEL_ID`.
+
+## Gemini setup
+
+Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey), then add it to your host as `GEMINI_API_KEY`. Free API eligibility and quotas vary by account and model. Check your usage in AI Studio and do not enable billing if you want to keep the project free.
+
+## Deploy on FadeHost
+
+FadeHost's documentation currently describes a free first Discord bot, Python support, and GitHub-based deployment. Availability and account eligibility are controlled by FadeHost.
+
+1. Open the [FadeHost Discord bot hosting panel](https://www.fadehost.com/discord-bot-hosting/).
+2. Choose **Bots → Host a bot**, then select **Discord bot** and **your GitHub repository**.
+3. Select the repository `youssefamer305/FyLith-AI-Bot` and the branch `main`.
+4. Set the project folder to repository root if the panel asks for a root directory.
+5. Add the required environment variables listed above. Enter secrets only in FadeHost's private fields.
+6. Use `pip install -r requirements.txt` as the install command if a build command is required, and `python main.py` as the start command.
+7. Deploy and check the live console. A successful startup should show the bot logging in to Discord.
+
+If the repository is private, authorize FadeHost to access this repository only. Do not make the repository public just for deployment.
+
+## Behavior and limitations
+
+- Automatically replies only in the configured channel.
+- Ignores bot messages and webhooks.
+- Saves separate conversation history and AI mode preferences per user in SQLite.
+- Supports `.ym clear` to clear your saved conversation history.
+- Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
+- Understands image attachments (up to 8 MB each; up to four images per message).
+- Can use Google Search grounding for current information through Gemini.
+- Owner-only `.ym stats` reports processed messages, unique users, uptime, and model.
+- Uses each member's Discord display name in the conversation.
+- Replies without pinging the original author.
+- `/healthz` and `/` expose a simple health endpoint.
+- SQLite data is stored at `data/bot.db` by default. Configure a persistent disk/volume at the host and point `BOT_DB_PATH` to a path on it; otherwise the database may be lost when the host replaces the container.
+- Free hosting availability, resource limits, and uptime policies can change. Check the provider's current plan before deploying.
