@@ -658,7 +658,7 @@ async def on_message(message):
         for phrase in ("who is she", "who s she", "who am i", "who is foxira", "who s foxira")
     ):
         await message.reply(
-            "Foxira is Youssef's best friend — someone he values, trusts, and is genuinely lucky to have around. She's an important part of his circle, and she deserves all the respect and appreciation.",
+            "Foxira is Youssef's best friend. She's a good girl, and she and Youssef are the owners of the server together. She is valued and respected as both his best friend and a fellow server owner.",
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
         )
