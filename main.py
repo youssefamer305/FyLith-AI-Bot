@@ -523,8 +523,6 @@ async def on_message(message):
         return
 
     if message.content.strip().lower().startswith(".ai imagine"):
-        if not has_command_access(message.author.id):
-            return
         await handle_image_command(message)
         return
 
