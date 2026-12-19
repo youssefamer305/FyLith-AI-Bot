@@ -48,6 +48,7 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Automatically replies only in the configured channel.
 - Ignores bot messages and webhooks.
 - Saves separate conversation history and AI mode preferences per user in SQLite.
+- Any member can use `.ai character "name"` to set a personal AI persona; `.ai character` shows it and `.ai character off` resets it. Character choices are stored separately per user in SQLite.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
 - Understands image attachments (up to 8 MB each; up to four images per message).
