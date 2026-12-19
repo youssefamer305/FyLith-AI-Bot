@@ -222,7 +222,7 @@ async def handle_owner_command(message):
         )
         help_embed.add_field(name=".ym", value="Sends this command guide to your DMs.", inline=False)
         help_embed.add_field(name=".ym clear", value="Clears your saved AI conversation history.", inline=False)
-        help_embed.add_field(name=".ai imagine \"description\"", value="Generates an AI image from your description.", inline=False)
+        help_embed.add_field(name="/ai imagine \"description\"", value="Generates an AI image from your description.", inline=False)
         help_embed.add_field(name=".ym mode [default|professional|funny|sarcastic]", value="Shows or changes your AI personality mode.", inline=False)
         help_embed.add_field(name=".ym restart", value="Restarts the bot process.", inline=False)
         help_embed.add_field(name=".ym stats", value="Shows bot usage statistics.", inline=False)
@@ -333,11 +333,11 @@ async def handle_owner_command(message):
 
 
 async def handle_image_command(message):
-    prompt = message.content.strip()[len(".ai imagine"):].strip()
+    prompt = message.content.strip()[len("/ai imagine"):].strip()
     if len(prompt) >= 2 and prompt[0] == chr(34) and prompt[-1] == chr(34):
         prompt = prompt[1:-1].strip()
     if not prompt:
-        await message.reply("Describe the image you want. Example: `.ym imagine a futuristic Minecraft castle at sunset`", mention_author=False)
+        await message.reply("Describe the image you want. Example: `/ai imagine a futuristic Minecraft castle at sunset`", mention_author=False)
         return
     if len(prompt) > 1500:
         await message.reply("Please keep the image description under 1,500 characters.", mention_author=False)
