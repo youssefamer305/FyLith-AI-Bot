@@ -1,0 +1,531 @@
+import asyncio
+import json
+import logging
+from io import BytesIO
+import os
+import re
+import sqlite3
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+
+import aiohttp
+import discord
+from aiohttp import web
+from google import genai
+from google.genai import types
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+log = logging.getLogger("discord-ai")
+
+DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+CHANNEL_ID = int(os.environ["AI_CHANNEL_ID"])
+OWNER_ID = int(os.getenv("DISCORD_OWNER_ID", "0"))
+OWNER_NAME = os.getenv("OWNER_NAME", "Youssef")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-flash-image")
+MAX_HISTORY_TURNS = int(os.getenv("MAX_HISTORY_TURNS", "8"))
+MAX_OUTPUT_TOKENS = int(os.getenv("MAX_OUTPUT_TOKENS", "700"))
+DB_PATH = Path(os.getenv("BOT_DB_PATH", "data/bot.db"))
+STARTED_AT = time.time()
+
+BASE_SYSTEM_PROMPT = os.getenv(
+    "SYSTEM_PROMPT",
+    "You are a friendly, intelligent Discord chat assistant. Be natural and concise. "
+    "Address people by their Discord display name when appropriate. Never claim to be human. "
+    f"You were created by {OWNER_NAME}, who is your owner and founder. "
+    f"If asked who made, created, owns, or founded you, clearly answer that it is {OWNER_NAME}."
+)
+
+MODES = {
+    "default": "Be natural, friendly, concise, and adapt gently to the user's communication style.",
+    "professional": "Use a professional, clear, intelligent, and respectful tone.",
+    "funny": "Be playful and witty. Use light humor when it fits, without being disruptive.",
+    "sarcastic": "Use mild, friendly sarcasm when appropriate. Never be cruel or target vulnerabilities.",
+}
+
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+db = sqlite3.connect(DB_PATH, check_same_thread=False)
+db.execute("PRAGMA journal_mode=WAL")
+db.executescript("""
+CREATE TABLE IF NOT EXISTS conversations (
+    user_id TEXT PRIMARY KEY,
+    history_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS preferences (
+    user_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'default'
+);
+CREATE TABLE IF NOT EXISTS user_stats (
+    user_id TEXT PRIMARY KEY,
+    message_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS command_access (
+    user_id TEXT PRIMARY KEY,
+    granted_by TEXT NOT NULL,
+    granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+""")
+db.commit()
+
+intents = discord.Intents.default()
+intents.message_content = True
+client = discord.Client(intents=intents)
+ai = genai.Client(api_key=GEMINI_API_KEY)
+histories = defaultdict(list)
+user_locks = defaultdict(asyncio.Lock)
+ignored_user_ids = set()
+
+
+def load_history(user_id):
+    row = db.execute("SELECT history_json FROM conversations WHERE user_id=?", (str(user_id),)).fetchone()
+    if not row:
+        return []
+    try:
+        saved = json.loads(row[0])
+        return [
+            types.Content(role=item["role"], parts=[types.Part.from_text(text=item["text"])])
+            for item in saved
+        ]
+    except (ValueError, KeyError, TypeError):
+        log.exception("Could not load saved history for user %s", user_id)
+        return []
+
+
+def save_history(user_id, history):
+    saved = []
+    for item in history:
+        role = getattr(item, "role", None)
+        text_value = ""
+        for part in (getattr(item, "parts", None) or []):
+            if getattr(part, "text", None):
+                text_value += part.text
+        if role and text_value:
+            saved.append({"role": role, "text": text_value})
+    db.execute(
+        "INSERT INTO conversations(user_id, history_json) VALUES(?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET history_json=excluded.history_json",
+        (str(user_id), json.dumps(saved, ensure_ascii=False)),
+    )
+    db.commit()
+
+
+def get_mode(user_id):
+    row = db.execute("SELECT mode FROM preferences WHERE user_id=?", (str(user_id),)).fetchone()
+    return row[0] if row and row[0] in MODES else "default"
+
+
+def set_mode(user_id, mode):
+    db.execute(
+        "INSERT INTO preferences(user_id, mode) VALUES(?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET mode=excluded.mode",
+        (str(user_id), mode),
+    )
+    db.commit()
+
+
+async def health(_request):
+    return web.json_response({"status": "ok", "service": "discord-ai-bot"})
+
+
+async def start_health_server():
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/healthz", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.getenv("PORT", "10000"))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    log.info("Health server listening on port %s", port)
+    return runner
+
+
+def split_message(text, limit=1900):
+    chunks = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut < limit // 2:
+            cut = limit
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip()
+    if text:
+        chunks.append(text)
+    return chunks
+
+
+def is_owner(message):
+    return OWNER_ID != 0 and message.author.id == OWNER_ID
+
+
+def has_command_access(user_id):
+    if OWNER_ID != 0 and int(user_id) == OWNER_ID:
+        return True
+    return db.execute("SELECT 1 FROM command_access WHERE user_id=?", (str(user_id),)).fetchone() is not None
+
+
+def is_owner_question(text):
+    normalized = re.sub(r"[^a-z0-9 ]", " ", text.lower())
+    normalized = " ".join(normalized.split())
+    patterns = (
+        "who made you", "who created you", "who built you",
+        "who is your owner", "who s your owner", "who is your founder",
+        "who s your founder", "who owns you", "your creator",
+        "your owner", "your founder",
+    )
+    return any(pattern in normalized for pattern in patterns)
+
+
+async def handle_owner_command(message):
+    parts = message.content.strip().split()
+    if not parts or parts[0].lower() != ".ym":
+        return False
+
+    if not has_command_access(message.author.id):
+        if OWNER_ID == 0:
+            await message.reply("Set DISCORD_OWNER_ID in FadeHost to configure the owner.", mention_author=False)
+        return True
+
+    command = parts[1].lower() if len(parts) > 1 else "help"
+    if command == "help":
+        help_embed = discord.Embed(
+            title="FyLith AI — Owner Commands",
+            description="Private control panel command reference.",
+            color=discord.Color.blurple(),
+        )
+        help_embed.add_field(name=".ym", value="Sends this command guide to your DMs.", inline=False)
+        help_embed.add_field(name=".ym clear", value="Clears your saved AI conversation history.", inline=False)
+        help_embed.add_field(name=".ai imagine \"description\"", value="Generates an AI image from your description.", inline=False)
+        help_embed.add_field(name=".ym mode [default|professional|funny|sarcastic]", value="Shows or changes your AI personality mode.", inline=False)
+        help_embed.add_field(name=".ym restart", value="Restarts the bot process.", inline=False)
+        help_embed.add_field(name=".ym stats", value="Shows bot usage statistics.", inline=False)
+        help_embed.add_field(name=".ym ping @user", value="Sends a real Discord mention to the selected user.", inline=False)
+        help_embed.add_field(name='.ym wakeup "USER_ID"', value="Sends 10 pings to the specified account.", inline=False)
+        help_embed.add_field(name=".ym ignore <user ID>", value="Stops the bot from responding to that user.", inline=False)
+        help_embed.add_field(name=".ym unignore <user ID>", value="Allows the bot to respond to that user again.", inline=False)
+        help_embed.add_field(name=".ym access add <user ID>", value="Owner only: grants command access.", inline=False)
+        help_embed.add_field(name=".ym access remove <user ID>", value="Owner only: revokes command access.", inline=False)
+        help_embed.add_field(name=".ym access list", value="Owner only: lists authorized users.", inline=False)
+        help_embed.set_footer(text="Owner-only commands • FyLith AI")
+        try:
+            await message.author.send(embed=help_embed)
+            status_embed = discord.Embed(
+                description="**I sent you a private response, Check DMs!**",
+                color=discord.Color.green(),
+            )
+        except discord.Forbidden:
+            status_embed = discord.Embed(
+                description="⚠️ **I couldn't DM you.** Enable direct messages from server members, then run `.ym` again.",
+                color=discord.Color.orange(),
+            )
+        await message.channel.send(embed=status_embed)
+    elif command == "access":
+        if not is_owner(message):
+            await message.reply("Only the bot owner can manage command access.", mention_author=False)
+        elif len(parts) < 3:
+            await message.reply("Usage: .ym access add <user ID> | remove <user ID> | list", mention_author=False)
+        elif parts[2].lower() == "list":
+            rows = db.execute("SELECT user_id FROM command_access ORDER BY granted_at").fetchall()
+            entries = [f"{row[0]}" for row in rows]
+            await message.reply("**Authorized user IDs:**\n" + ("\n".join(entries) if entries else "No additional users have access."), mention_author=False)
+        elif parts[2].lower() in ("add", "remove"):
+            raw_id = parts[3].replace(chr(34), "").replace(chr(39), "").strip("<@!>") if len(parts) >= 4 else ""
+            if not raw_id.isdigit():
+                await message.reply("Usage: .ym access add <user ID> or .ym access remove <user ID>", mention_author=False)
+            elif int(raw_id) == OWNER_ID:
+                await message.reply("The owner already has permanent access.", mention_author=False)
+            elif parts[2].lower() == "add":
+                db.execute("INSERT OR IGNORE INTO command_access(user_id, granted_by) VALUES(?, ?)", (raw_id, str(message.author.id)))
+                db.commit()
+                await message.reply(f"Granted command access to user {raw_id}.", mention_author=False)
+            else:
+                db.execute("DELETE FROM command_access WHERE user_id=?", (raw_id,))
+                db.commit()
+                await message.reply(f"Revoked command access from user {raw_id}.", mention_author=False)
+        else:
+            await message.reply("Usage: .ym access add <user ID> | remove <user ID> | list", mention_author=False)
+    elif command == "stats":
+        total_messages = db.execute("SELECT COALESCE(SUM(message_count), 0) FROM user_stats").fetchone()[0]
+        total_users = db.execute("SELECT COUNT(*) FROM user_stats").fetchone()[0]
+        uptime_seconds = int(time.time() - STARTED_AT)
+        hours, remainder = divmod(uptime_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        embed = discord.Embed(title="FyLith AI — Statistics", color=discord.Color.blurple())
+        embed.add_field(name="Messages processed", value=f"{total_messages:,}", inline=True)
+        embed.add_field(name="Unique users", value=f"{total_users:,}", inline=True)
+        embed.add_field(name="Uptime", value=f"{hours}h {minutes}m {seconds}s", inline=True)
+        embed.add_field(name="AI model", value=MODEL, inline=False)
+        await message.reply(embed=embed, mention_author=False)
+    elif command == "restart":
+        await message.reply("Restarting now.", mention_author=False)
+        log.info("Owner requested a process restart.")
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    elif command == "ping":
+        if not message.mentions:
+            await message.reply("Usage: .ym ping @user", mention_author=False)
+        else:
+            target = message.mentions[0]
+            await message.channel.send(
+                f"{target.mention} — you were pinged by {OWNER_NAME}.",
+                allowed_mentions=discord.AllowedMentions(users=[target], roles=False, everyone=False),
+            )
+    elif command == "wakeup":
+        raw_id = parts[2].replace(chr(34), "").replace(chr(39), "").strip("<@!>") if len(parts) >= 3 else ""
+        if not raw_id.isdigit():
+            await message.reply('Usage: .ym wakeup "USER_ID"', mention_author=False)
+        else:
+            try:
+                target = await client.fetch_user(int(raw_id))
+                allowed = discord.AllowedMentions(users=[target], roles=False, everyone=False)
+                for _ in range(10):
+                    await message.channel.send(target.mention, allowed_mentions=allowed)
+                await message.reply(f"Sent 10 pings to {target.name}.", mention_author=False)
+            except discord.NotFound:
+                await message.reply("I couldn't find a Discord account with that ID.", mention_author=False)
+            except discord.HTTPException:
+                log.exception("Failed while sending wakeup pings")
+                await message.reply("Discord couldn't send all 10 pings. Check the bot's permissions and try again.", mention_author=False)
+    elif command in ("ignore", "unignore"):
+        raw_id = parts[2].replace(chr(34), "").replace(chr(39), "").strip("<@!>") if len(parts) >= 3 else ""
+        if not raw_id.isdigit():
+            await message.reply(
+                f"Usage: .ym {command} <user ID> (or mention the user).",
+                mention_author=False,
+            )
+        else:
+            user_id = int(raw_id)
+            if command == "ignore":
+                ignored_user_ids.add(user_id)
+                await message.reply(f"User {user_id} is now ignored in the AI channel.", mention_author=False)
+            else:
+                ignored_user_ids.discard(user_id)
+                await message.reply(f"User {user_id} is no longer ignored in the AI channel.", mention_author=False)
+    else:
+        await message.reply("Unknown command. Use .ym to see the command guide.", mention_author=False)
+    return True
+
+
+async def handle_image_command(message):
+    prompt = message.content.strip()[len(".ai imagine"):].strip()
+    if len(prompt) >= 2 and prompt[0] == chr(34) and prompt[-1] == chr(34):
+        prompt = prompt[1:-1].strip()
+    if not prompt:
+        await message.reply("Describe the image you want. Example: `.ym imagine a futuristic Minecraft castle at sunset`", mention_author=False)
+        return
+    if len(prompt) > 1500:
+        await message.reply("Please keep the image description under 1,500 characters.", mention_author=False)
+        return
+
+    try:
+        async with message.channel.typing():
+            response = await ai.aio.models.generate_content(
+                model=IMAGE_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_modalities=["TEXT", "IMAGE"],
+                ),
+            )
+
+        image_data = None
+        image_mime = "image/png"
+        for candidate in (getattr(response, "candidates", None) or []):
+            content = getattr(candidate, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                inline_data = getattr(part, "inline_data", None)
+                if inline_data and getattr(inline_data, "data", None):
+                    image_data = inline_data.data
+                    image_mime = getattr(inline_data, "mime_type", None) or image_mime
+                    break
+            if image_data:
+                break
+
+        if not image_data:
+            await message.reply("I couldn't generate an image for that prompt. Try describing it differently.", mention_author=False)
+            return
+
+        extension = "jpg" if "jpeg" in image_mime else "png"
+        image_file = discord.File(BytesIO(image_data), filename=f"fylith-generated.{extension}")
+        await message.reply(content="**Here's your generated image.**", file=image_file, mention_author=False)
+    except Exception:
+        log.exception("Image generation failed")
+        await message.reply(
+            "Image generation failed. The image model may be unavailable or your Gemini API quota may not allow it.",
+            mention_author=False,
+        )
+
+
+async def handle_user_command(message):
+    parts = message.content.strip().split(maxsplit=2)
+    command = parts[1].lower() if len(parts) > 1 else ""
+    if command == "clear":
+        histories[message.author.id] = []
+        db.execute("DELETE FROM conversations WHERE user_id=?", (str(message.author.id),))
+        db.commit()
+        await message.reply("Your saved conversation history has been cleared.", mention_author=False)
+        return True
+    if command == "mode":
+        if len(parts) == 2 or parts[2].lower() == "list":
+            await message.reply(
+                "Available modes: " + ", ".join(MODES) + "\nCurrent mode: **" + get_mode(message.author.id) + "**",
+                mention_author=False,
+            )
+            return True
+        mode = parts[2].lower()
+        if mode not in MODES:
+            await message.reply("Choose one: " + ", ".join(MODES), mention_author=False)
+        else:
+            set_mode(message.author.id, mode)
+            await message.reply(f"Your AI mode is now **{mode}**.", mention_author=False)
+        return True
+    return False
+
+
+async def build_user_parts(message):
+    parts = [types.Part.from_text(text=message.content.strip() or "Please describe the attached image.")]
+    for attachment in message.attachments[:4]:
+        if not (attachment.content_type or "").startswith("image/"):
+            continue
+        if attachment.size > 8 * 1024 * 1024:
+            parts.append(types.Part.from_text(text=f"[Skipped {attachment.filename}: image exceeds 8 MB.]"))
+            continue
+        try:
+            image_bytes = await attachment.read()
+            parts.append(types.Part.from_bytes(data=image_bytes, mime_type=attachment.content_type))
+        except (discord.HTTPException, OSError):
+            log.exception("Could not download image attachment")
+            parts.append(types.Part.from_text(text=f"[Could not read image {attachment.filename}.]"))
+    return parts
+
+
+async def generate_reply(user_id, display_name, message):
+    history = histories[user_id]
+    if not history:
+        history.extend(load_history(user_id))
+    mode = get_mode(user_id)
+    system_prompt = (
+        BASE_SYSTEM_PROMPT
+        + "\nThe user's preferred style mode is: " + mode + ". " + MODES[mode]
+        + "\nAdapt naturally to the user's tone and level of detail without mimicking insults or harmful language."
+        + "\nUse Google Search when current facts, recent events, or external information are needed. "
+        "Clearly distinguish searched facts from uncertainty and do not invent sources."
+        + "\nRemember useful, non-sensitive context from the saved conversation history when relevant."
+    )
+    contents = list(history)
+    contents.append(types.Content(role="user", parts=message))
+    response = await ai.aio.models.generate_content(
+        model=MODEL,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            temperature=0.8,
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+        ),
+    )
+    answer = (response.text or "").strip()
+    if not answer:
+        answer = "I couldn't generate a response just now. Please try again."
+    history.append(types.Content(role="user", parts=[types.Part.from_text(text=f"{display_name}: {message[0].text if message and getattr(message[0], 'text', None) else '[image attachment]'}")]))
+    history.append(types.Content(role="model", parts=[types.Part.from_text(text=answer)]))
+    del history[:-(MAX_HISTORY_TURNS * 2)]
+    save_history(user_id, history)
+    return answer
+
+
+@client.event
+async def on_ready():
+    log.info("Logged in as %s (%s)", client.user, client.user.id)
+
+
+@client.event
+async def on_message(message):
+    if message.author.bot or message.webhook_id is not None:
+        return
+
+    if message.content.strip().lower().startswith(".ai imagine"):
+        if not has_command_access(message.author.id):
+            return
+        await handle_image_command(message)
+        return
+
+    if message.content.strip().lower() == ".ym" or message.content.strip().lower().startswith(".ym "):
+        if not has_command_access(message.author.id):
+            return
+        command_parts = message.content.strip().split(maxsplit=2)
+        command_name = command_parts[1].lower() if len(command_parts) > 1 else "help"
+        if command_name == "imagine":
+            await handle_image_command(message)
+            return
+        if command_name in ("clear", "mode"):
+            if message.channel.id == CHANNEL_ID:
+                await handle_user_command(message)
+            return
+        await handle_owner_command(message)
+        return
+
+    if message.channel.id != CHANNEL_ID:
+        return
+    if message.author.id in ignored_user_ids:
+        return
+    if not message.content.strip() and not message.attachments:
+        return
+
+    db.execute(
+        "INSERT INTO user_stats(user_id, message_count) VALUES(?, 1) "
+        "ON CONFLICT(user_id) DO UPDATE SET message_count=message_count+1",
+        (str(message.author.id),),
+    )
+    db.commit()
+
+    display_name = getattr(message.author, "display_name", message.author.name)
+    prompt = message.content.strip()
+
+    if "ping" in prompt.lower() and len(message.mentions) == 1:
+        target = message.mentions[0]
+        await message.channel.send(
+            f"{target.mention}",
+            allowed_mentions=discord.AllowedMentions(users=[target], roles=False, everyone=False),
+        )
+        return
+
+    if is_owner_question(prompt):
+        await message.reply(
+            f"I was created by {OWNER_NAME}, my owner and founder.",
+            mention_author=False,
+        )
+        return
+
+    async with user_locks[message.author.id]:
+        try:
+            async with message.channel.typing():
+                user_parts = await build_user_parts(message)
+                answer = await generate_reply(message.author.id, display_name, user_parts)
+            for part in split_message(answer):
+                await message.reply(
+                    part,
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+        except Exception:
+            log.exception("Failed to answer Discord message")
+            await message.reply(
+                "Sorry, I ran into a temporary AI service error. Please try again in a moment.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+
+
+async def main():
+    runner = await start_health_server()
+    try:
+        await client.start(DISCORD_TOKEN)
+    finally:
+        await client.close()
+        await runner.cleanup()
+        db.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
