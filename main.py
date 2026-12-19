@@ -24,6 +24,8 @@ DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 CHANNEL_ID = int(os.environ["AI_CHANNEL_ID"])
 OWNER_ID = int(os.getenv("DISCORD_OWNER_ID", "0"))
+FOXIRA_ID = 834689653365800960
+OWNER_IDS = {user_id for user_id in (OWNER_ID, FOXIRA_ID) if user_id}
 OWNER_NAME = os.getenv("OWNER_NAME", "Youssef")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-flash-image")
@@ -182,11 +184,11 @@ def split_message(text, limit=1900):
 
 
 def is_owner(message):
-    return OWNER_ID != 0 and message.author.id == OWNER_ID
+    return message.author.id in OWNER_IDS
 
 
 def has_command_access(user_id):
-    if OWNER_ID != 0 and int(user_id) == OWNER_ID:
+    if int(user_id) in OWNER_IDS:
         return True
     return db.execute("SELECT 1 FROM command_access WHERE user_id=?", (str(user_id),)).fetchone() is not None
 
@@ -259,8 +261,8 @@ async def handle_owner_command(message):
             raw_id = parts[3].replace(chr(34), "").replace(chr(39), "").strip("<@!>") if len(parts) >= 4 else ""
             if not raw_id.isdigit():
                 await message.reply("Usage: .ym access add <user ID> or .ym access remove <user ID>", mention_author=False)
-            elif int(raw_id) == OWNER_ID:
-                await message.reply("The owner already has permanent access.", mention_author=False)
+            elif int(raw_id) in OWNER_IDS:
+                await message.reply("This user already has permanent owner access.", mention_author=False)
             elif parts[2].lower() == "add":
                 db.execute("INSERT OR IGNORE INTO command_access(user_id, granted_by) VALUES(?, ?)", (raw_id, str(message.author.id)))
                 db.commit()
@@ -647,6 +649,18 @@ async def on_message(message):
         await message.channel.send(
             f"{target.mention}",
             allowed_mentions=discord.AllowedMentions(users=[target], roles=False, everyone=False),
+        )
+        return
+
+    normalized_prompt = " ".join(re.sub(r"[^a-z0-9 ]", " ", prompt.lower()).split())
+    if message.author.id == FOXIRA_ID and any(
+        phrase in normalized_prompt
+        for phrase in ("who is she", "who s she", "who am i", "who is foxira", "who s foxira")
+    ):
+        await message.reply(
+            "Foxira is Youssef's best friend — someone he values, trusts, and is genuinely lucky to have around. She's an important part of his circle, and she deserves all the respect and appreciation.",
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
         return
 
