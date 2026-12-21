@@ -486,7 +486,7 @@ async def generate_reply(user_id, display_name, message):
         + "\nThe user's preferred style mode is: " + mode + ". " + MODES[mode]
         + character_instruction
         + "\nAdapt naturally to the user's tone and level of detail without mimicking insults or harmful language."
-        + "\nUse Google Search when current facts, recent events, or external information are needed. "
+        + "\nLive web search is disabled in this configuration. For current facts or recent events, say you cannot verify them live; never pretend to have searched or invent sources."
         "Clearly distinguish searched facts from uncertainty and do not invent sources."
         + "\nRemember useful, non-sensitive context from the saved conversation history when relevant."
     )
@@ -499,7 +499,6 @@ async def generate_reply(user_id, display_name, message):
             system_instruction=system_prompt,
             max_output_tokens=MAX_OUTPUT_TOKENS,
             temperature=0.8,
-            tools=[types.Tool(google_search=types.GoogleSearch())],
         ),
     )
     answer = (response.text or "").strip()
