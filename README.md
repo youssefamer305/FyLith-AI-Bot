@@ -21,6 +21,8 @@ Optional:
 - `BOT_DB_PATH`: defaults to `data/bot.db`; use a persistent disk path on hosts that support persistent storage.
 - `MAX_HISTORY_TURNS`: defaults to `8`.
 - `MAX_OUTPUT_TOKENS`: defaults to `700`.
+- `CODE_MAX_OUTPUT_TOKENS`: defaults to `6000` for coding and workspace tasks.
+- `WORKSPACE_ROOT`: defaults to `data/workspaces`; use a persistent disk path.
 - `SYSTEM_PROMPT`: custom assistant instructions.
 - `TAVILY_API_KEY`: optional Tavily Search API key; enables live web search for current-information questions. Keep it private and add it in FadeHost, never in GitHub.
 - `BOT_BACKUP_DIR`: defaults to `data/backups`; store it on persistent storage.
@@ -74,8 +76,12 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Any member can use `/ai character` to view or set a personal AI persona (enter `off` to reset it). Character choices are stored separately per user in SQLite.
 - Any member can use `/ai imagine` to generate an image from a prompt.
 - FyLith can use standard Unicode emoji and the exact custom emoji available in its current Discord server (including animated custom emoji).
-- `/ai workspace create|list|write|read|delete|export` provides each user with private, isolated project files. Workspaces support nested paths, text entry or file uploads, and ZIP export. Each file is limited to 2 MB, each project to 25 MB and 150 files. Set `WORKSPACE_ROOT` to a persistent host volume so projects survive redeploys.
-- Developer Workspace currently manages project files only. It does not execute untrusted code or build scripts on the bot host; isolated build/test execution is a separate future stage.
+- `/ai workspace setup <channel>` configures one read-only project hub. Each project is created as a private thread, avoiding a separate server channel per project. The bot needs View Channel, Send Messages, Create Private Threads, and Manage Threads in the hub.
+- `/ai workspace allow_role <role>` and `/ai workspace remove_role <role>` let administrators grant or revoke project creation access. Server Boosters and approved roles can create projects; administrators and bot owners bypass the gate.
+- `/ai workspace manager_role <role>` grants a manager role access to all private project threads through Discord's Manage Threads permission. The project owner and managers can work in the thread; other members cannot view it. Discord does not provide a permission to edit another member's messages specifically, so Manage Threads/Manage Messages are the closest moderation controls.
+- Inside an authorized project thread, FyLith can list, read, create, update, and delete project files using Gemini tool calls. It is scoped to that project's owner directory and confirms tool results before claiming changes. The existing `/ai workspace list|write|read|delete|export` commands remain available to approved roles.
+- Workspace file limits remain 2 MB per file, 25 MB per project, and 150 files. Set `WORKSPACE_ROOT` to persistent storage so files survive container replacement.
+- Build/test execution is intentionally not run on the production bot host. A separate isolated runner/container with resource and network restrictions is still required before untrusted project code can be executed safely.
 - Coding requests use a higher output-token budget (`CODE_MAX_OUTPUT_TOKENS`, default 6,000) and a dedicated software-development prompt.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
