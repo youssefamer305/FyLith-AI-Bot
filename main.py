@@ -22,6 +22,7 @@ from google.genai import types
 from workspace import (
     WorkspaceError, create_project, delete_file, export_project,
     list_files, list_projects, read_file, write_file, ai_workspace_tool,
+    search_files, move_file,
 )
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -1026,6 +1027,8 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             types.FunctionDeclaration(name="workspace_read_file", description="Read a UTF-8 text file from the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
             types.FunctionDeclaration(name="workspace_write_file", description="Create or replace a UTF-8 text file in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING), "content": types.Schema(type=types.Type.STRING)}, required=["path", "content"])),
             types.FunctionDeclaration(name="workspace_delete_file", description="Delete a file from the active private project only when explicitly requested.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
+            types.FunctionDeclaration(name="workspace_search_files", description="Search text in UTF-8 files in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"query": types.Schema(type=types.Type.STRING)}, required=["query"])),
+            types.FunctionDeclaration(name="workspace_move_file", description="Move or rename a file inside the active private project without overwriting another file.", parameters=types.Schema(type=types.Type.OBJECT, properties={"source_path": types.Schema(type=types.Type.STRING), "target_path": types.Schema(type=types.Type.STRING)}, required=["source_path", "target_path"])),
         ])] if workspace_project and workspace_owner_id else None,
     )
     response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
