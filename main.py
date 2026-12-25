@@ -1437,9 +1437,22 @@ async def on_message(message):
     if message.author.id in ignored_user_ids:
         return
 
-    # The configured AI channel always uses the classic mode: answer every
-    # eligible message and never read or inject surrounding channel context.
-    is_main_ai_channel = message.channel.id == CHANNEL_ID
+    # A registered private project thread is an isolated AI development workspace.
+    project_record = workspace_project_for_thread(message.channel.id) if isinstance(message.channel, discord.Thread) else None
+    project_owner_id = None
+    project_name = None
+    is_project_thread = False
+    if project_record:
+        project_guild_id, project_owner_id, project_name = project_record
+        if not message.guild or str(message.guild.id) != project_guild_id:
+            return
+        if message.author.id != int(project_owner_id) and not workspace_manager(message.author):
+            return
+        is_project_thread = True
+
+    # The main AI channel and authorized private project threads answer normally,
+    # without importing context from unrelated channels.
+    is_main_ai_channel = message.channel.id == CHANNEL_ID or is_project_thread
 
     # Other channels use smart conversation context when the global setting is on.
     # Their ordinary messages are cached, but FyLith only answers when addressed
@@ -1544,7 +1557,7 @@ async def on_message(message):
                                 + recent_context
                             ),
                         )
-                answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None)
+                answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None, workspace_owner_id=int(project_owner_id) if is_project_thread else None, workspace_project=project_name if is_project_thread else None)
             if use_channel_context:
                 channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
             last_bot_replies[(message.channel.id, message.author.id)] = time.monotonic()
