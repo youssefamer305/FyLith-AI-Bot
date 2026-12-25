@@ -21,7 +21,7 @@ from google.genai import types
 
 from workspace import (
     WorkspaceError, create_project, delete_file, export_project,
-    list_files, list_projects, read_file, write_file,
+    list_files, list_projects, read_file, write_file, ai_workspace_tool,
 )
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -118,6 +118,20 @@ CREATE TABLE IF NOT EXISTS server_settings (
 CREATE TABLE IF NOT EXISTS bot_settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_allowed_roles (
+    guild_id TEXT NOT NULL, role_id TEXT NOT NULL,
+    PRIMARY KEY(guild_id, role_id)
+);
+CREATE TABLE IF NOT EXISTS workspace_manager_roles (
+    guild_id TEXT NOT NULL, role_id TEXT NOT NULL,
+    PRIMARY KEY(guild_id, role_id)
+);
+CREATE TABLE IF NOT EXISTS workspace_projects (
+    guild_id TEXT NOT NULL, thread_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL, project_name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(guild_id, owner_id, project_name)
 );
 """)
 db.commit()
