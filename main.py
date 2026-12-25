@@ -1206,10 +1206,11 @@ class WorkspaceCommands(app_commands.Group):
 
     @app_commands.command(name="open", description="Reopen your private project thread")
     async def open_project(self, interaction: discord.Interaction, project: str):
-        if interaction.guild is None or not workspace_role_allowed(interaction.user):
-            await interaction.response.send_message("Workspace access is limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+        if interaction.guild is None or not (workspace_role_allowed(interaction.user) or workspace_manager(interaction.user)):
+            await interaction.response.send_message("Workspace access is limited to project owners, Server Boosters, approved roles, and workspace managers.", ephemeral=True)
             return
-        row = db.execute("SELECT thread_id, owner_id FROM workspace_projects WHERE guild_id=? AND project_name=? AND (owner_id=? OR ?=1) ORDER BY created_at DESC LIMIT 1", (str(interaction.guild.id), project.strip().lower(), str(interaction.user.id), 1 if workspace_manager(interaction.user) else 0)).fetchone()
+        project_key = re.sub(r"[^A-Za-z0-9._-]+", "-", project.strip()).strip(".-_").lower()
+        row = db.execute("SELECT thread_id, owner_id FROM workspace_projects WHERE guild_id=? AND project_name=? AND (owner_id=? OR ?=1) ORDER BY created_at DESC LIMIT 1", (str(interaction.guild.id), project_key, str(interaction.user.id), 1 if workspace_manager(interaction.user) else 0)).fetchone()
         if not row:
             await interaction.response.send_message("I couldn't find that project under your access permissions.", ephemeral=True)
             return
