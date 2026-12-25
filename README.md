@@ -1,5 +1,13 @@
 # FyLith AI Bot
 
+## Project owners
+
+- **Youssef — Founder & Owner:** Created and developed FyLith AI. Discord user ID: `1142545611707646124`.
+- **Foxira — Co-Owner:** Helped with the project; freelancer, Discord developer, Minecraft developer and builder, and AI expert. Discord user ID: `834689653365800960`.
+- **Discord server:** https://discord.gg/k8uyA3Vfas
+
+The bot can share these public project profiles when users ask who created or owns FyLith AI.
+
 A Python Discord bot that automatically replies in one dedicated channel using the Google Gemini API.
 
 ## Required environment variables
