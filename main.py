@@ -1115,8 +1115,19 @@ class WorkspaceCommands(app_commands.Group):
         if not all(getattr(perms, name, False) for name in required):
             await interaction.response.send_message("I need View Channel, Send Messages, Create Private Threads, and Manage Threads in that channel.", ephemeral=True)
             return
+        everyone = channel.overwrites_for(interaction.guild.default_role)
+        everyone.view_channel = True
+        everyone.send_messages = False
+        everyone.create_private_threads = False
+        everyone.create_public_threads = False
+        everyone.send_messages_in_threads = True
+        try:
+            await channel.set_permissions(interaction.guild.default_role, overwrite=everyone, reason="Lock FyLith private project hub")
+        except discord.HTTPException:
+            await interaction.response.send_message("I couldn't lock the hub channel permissions.", ephemeral=True)
+            return
         set_workspace_setting(interaction.guild.id, "hub_channel_id", channel.id)
-        await interaction.response.send_message(f"Private project hub set to {channel.mention}. Projects will use private threads.", ephemeral=True)
+        await interaction.response.send_message(f"Private project hub set to {channel.mention}. The parent is read-only; invited private-thread members can chat inside their projects.", ephemeral=True)
 
     @app_commands.command(name="allow_role", description="Allow a role to create private projects")
     async def allow_role(self, interaction: discord.Interaction, role: discord.Role):
@@ -1195,6 +1206,9 @@ class WorkspaceCommands(app_commands.Group):
 
     @app_commands.command(name="list", description="List your private projects and their files")
     async def list(self, interaction: discord.Interaction, project: str = ""):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
         projects = list_projects(interaction.user.id)
         if not projects:
             await interaction.response.send_message("You have no projects yet. Use /ai workspace create first.", ephemeral=True)
@@ -1212,6 +1226,9 @@ class WorkspaceCommands(app_commands.Group):
     @app_commands.command(name="write", description="Create or replace a file in your project")
     @app_commands.describe(project="Your project name", path="Relative path, e.g. src/main.py", content="Text content (up to 4,000 characters)", attachment="Optional file to upload instead")
     async def write(self, interaction: discord.Interaction, project: str, path: str, content: str = "", attachment: discord.Attachment | None = None):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
         try:
             if attachment is not None:
                 if attachment.size > 2 * 1024 * 1024:
@@ -1231,6 +1248,9 @@ class WorkspaceCommands(app_commands.Group):
     @app_commands.command(name="read", description="Read a file from your private project")
     @app_commands.describe(project="Your project name", path="Relative file path")
     async def read(self, interaction: discord.Interaction, project: str, path: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
         try:
             data = read_file(interaction.user.id, project, path)
             try:
@@ -1247,6 +1267,9 @@ class WorkspaceCommands(app_commands.Group):
     @app_commands.command(name="delete", description="Delete a file from your private project")
     @app_commands.describe(project="Your project name", path="Relative file path")
     async def delete(self, interaction: discord.Interaction, project: str, path: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
         try:
             removed = delete_file(interaction.user.id, project, path)
             await interaction.response.send_message("File deleted." if removed else "File not found.", ephemeral=True)
@@ -1256,6 +1279,9 @@ class WorkspaceCommands(app_commands.Group):
     @app_commands.command(name="export", description="Download your project as a ZIP archive")
     @app_commands.describe(project="Your project name")
     async def export(self, interaction: discord.Interaction, project: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
         try:
             archive = export_project(interaction.user.id, project)
             await interaction.response.send_message(
