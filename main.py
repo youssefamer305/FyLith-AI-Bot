@@ -1093,7 +1093,7 @@ async def on_message(message):
             rate_notice_times[message.author.id] = now
             await message.reply(f"You're sending messages too quickly. Please wait about {wait_seconds}s before trying again.", mention_author=False)
         return
-    if not message.content.strip() and not message.attachments:
+    if not message.content.strip() and not message.attachments and not message.stickers:
         return
 
     db.execute(
