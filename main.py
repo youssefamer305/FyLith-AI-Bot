@@ -23,10 +23,21 @@ log = logging.getLogger("discord-ai")
 DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 CHANNEL_ID = int(os.environ["AI_CHANNEL_ID"])
-OWNER_ID = int(os.getenv("DISCORD_OWNER_ID", "0"))
+PRIMARY_OWNER_ID = 1142545611707646124
+OWNER_ID = int(os.getenv("DISCORD_OWNER_ID", str(PRIMARY_OWNER_ID)))
 FOXIRA_ID = 834689653365800960
-OWNER_IDS = {user_id for user_id in (OWNER_ID, FOXIRA_ID) if user_id}
+OWNER_IDS = {user_id for user_id in (PRIMARY_OWNER_ID, OWNER_ID, FOXIRA_ID) if user_id}
 OWNER_NAME = os.getenv("OWNER_NAME", "Youssef")
+DISCORD_INVITE = "https://discord.gg/k8uyA3Vfas"
+OWNER_PROFILE = (
+    "Youssef — Founder & Owner of FyLith AI. He created and developed the bot. "
+    f"Discord user ID: {PRIMARY_OWNER_ID}. Discord server: {DISCORD_INVITE}"
+)
+FOXIRA_PROFILE = (
+    "Foxira — Co-Owner of FyLith AI. She helped Youssef with the project and is his best friend. "
+    "She is a freelancer, Discord developer, Minecraft developer and builder, and AI expert. "
+    f"Discord user ID: {FOXIRA_ID}. Discord server: {DISCORD_INVITE}"
+)
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-flash-image")
 MAX_HISTORY_TURNS = int(os.getenv("MAX_HISTORY_TURNS", "8"))
@@ -38,8 +49,8 @@ BASE_SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     "You are a friendly, intelligent Discord chat assistant. Be natural and concise. "
     "Address people by their Discord display name when appropriate. Never claim to be human. "
-    f"You were created by {OWNER_NAME}, who is your owner and founder. "
-    f"If asked who made, created, owns, or founded you, clearly answer that it is {OWNER_NAME}."
+    f"You were created by {OWNER_NAME}, the Founder and Owner of FyLith AI. Foxira is the Co-Owner and helped with the project. "
+    f"If asked who made, created, owns, or founded you, identify {OWNER_NAME} as Founder & Owner and Foxira as Co-Owner."
 )
 
 MODES = {
@@ -652,12 +663,23 @@ async def on_message(message):
         return
 
     normalized_prompt = " ".join(re.sub(r"[^a-z0-9 ]", " ", prompt.lower()).split())
-    if message.author.id == FOXIRA_ID and any(
+    if any(
         phrase in normalized_prompt
-        for phrase in ("who is she", "who s she", "who am i", "who is foxira", "who s foxira")
-    ):
+        for phrase in ("who is foxira", "who s foxira", "who is co owner", "who is the co owner", "who is she")
+    ) or (message.author.id == FOXIRA_ID and "who am i" in normalized_prompt):
         await message.reply(
-            "Foxira is Youssef's best friend. She's a freelancer, Discord developer, Minecraft developer and builder, and AI expert. She's also a good girl, and she and Youssef are the owners of the server together. She is valued and respected as both his best friend and a fellow server owner.",
+            FOXIRA_PROFILE,
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+
+    if any(
+        phrase in normalized_prompt
+        for phrase in ("who is youssef", "who s youssef", "who is the founder", "who is the owner", "who made fylith", "who created fylith")
+    ) or (message.author.id == PRIMARY_OWNER_ID and "who am i" in normalized_prompt):
+        await message.reply(
+            OWNER_PROFILE,
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -665,8 +687,9 @@ async def on_message(message):
 
     if is_owner_question(prompt):
         await message.reply(
-            f"I was created by {OWNER_NAME}, my owner and founder.",
+            f"FyLith AI was created by Youssef (Founder & Owner). Foxira is the Co-Owner and helped with the project. Discord server: {DISCORD_INVITE}",
             mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
         return
 
