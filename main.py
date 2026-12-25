@@ -1204,6 +1204,33 @@ class WorkspaceCommands(app_commands.Group):
             log.exception("Could not create private workspace thread")
             await interaction.followup.send(f"Could not create the project: {exc}", ephemeral=True)
 
+    @app_commands.command(name="open", description="Reopen your private project thread")
+    async def open_project(self, interaction: discord.Interaction, project: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace access is limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
+        row = db.execute("SELECT thread_id, owner_id FROM workspace_projects WHERE guild_id=? AND project_name=? AND (owner_id=? OR ?=1) ORDER BY created_at DESC LIMIT 1", (str(interaction.guild.id), project.strip().lower(), str(interaction.user.id), 1 if workspace_manager(interaction.user) else 0)).fetchone()
+        if not row:
+            await interaction.response.send_message("I couldn't find that project under your access permissions.", ephemeral=True)
+            return
+        thread = interaction.guild.get_thread(int(row[0]))
+        if thread is None:
+            try:
+                thread = await interaction.guild.fetch_channel(int(row[0]))
+            except discord.HTTPException:
+                thread = None
+        if not isinstance(thread, discord.Thread):
+            await interaction.response.send_message("That project thread no longer exists.", ephemeral=True)
+            return
+        try:
+            if thread.archived:
+                await thread.edit(archived=False)
+            if int(row[1]) == interaction.user.id:
+                await thread.add_user(interaction.user)
+            await interaction.response.send_message(f"Project reopened: {thread.mention}", ephemeral=True)
+        except discord.HTTPException:
+            await interaction.response.send_message("I couldn't reopen that project thread. Check the bot's Manage Threads permission.", ephemeral=True)
+
     @app_commands.command(name="list", description="List your private projects and their files")
     async def list(self, interaction: discord.Interaction, project: str = ""):
         if interaction.guild is None or not workspace_role_allowed(interaction.user):
