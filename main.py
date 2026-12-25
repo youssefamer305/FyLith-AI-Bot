@@ -1285,6 +1285,40 @@ class WorkspaceCommands(app_commands.Group):
             return
         await interaction.response.send_message("Your private projects\n" + "\n".join(f"- {name}" for name in projects), ephemeral=True)
 
+    @app_commands.command(name="search", description="Search text across files in one of your projects")
+    @app_commands.describe(project="Your project name", query="Text to search for")
+    async def search(self, interaction: discord.Interaction, project: str, query: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
+        try:
+            matches = search_files(interaction.user.id, project, query, limit=20)
+            if not matches:
+                await interaction.response.send_message("No matches found in this project.", ephemeral=True)
+                return
+            body = "\\n".join(
+                f"`{item['path']}:{item['line']}` — {item['text']}"
+                for item in matches
+            )
+            await interaction.response.send_message(body[:1900], ephemeral=True)
+        except WorkspaceError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+
+    @app_commands.command(name="move", description="Move or rename a file inside one of your projects")
+    @app_commands.describe(project="Your project name", source_path="Current relative file path", target_path="New relative file path")
+    async def move(self, interaction: discord.Interaction, project: str, source_path: str, target_path: str):
+        if interaction.guild is None or not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Workspace commands are limited to Server Boosters and administrator-approved roles.", ephemeral=True)
+            return
+        try:
+            result = move_file(interaction.user.id, project, source_path, target_path)
+            await interaction.response.send_message(
+                f"Moved `{result['source']}` to `{result['target']}`.",
+                ephemeral=True,
+            )
+        except WorkspaceError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+
     @app_commands.command(name="write", description="Create or replace a file in your project")
     @app_commands.describe(project="Your project name", path="Relative path, e.g. src/main.py", content="Text content (up to 4,000 characters)", attachment="Optional file to upload instead")
     async def write(self, interaction: discord.Interaction, project: str, path: str, content: str = "", attachment: discord.Attachment | None = None):
