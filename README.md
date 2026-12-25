@@ -61,7 +61,7 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
 - Understands image attachments (up to 8 MB each; up to four images per message).
-- Can use Google Search grounding for current information through Gemini.
+- Live web search is currently disabled in this configuration.
 - Owner-only `.ym stats` reports processed messages, unique users, uptime, and model.
 - Uses each member's Discord display name in the conversation.
 - Replies without pinging the original author.
