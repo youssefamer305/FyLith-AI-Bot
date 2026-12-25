@@ -1054,9 +1054,11 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
                 if function_call.name == "workspace_build_project":
                     if not RUNNER_GITHUB_TOKEN:
                         raise WorkspaceError("Remote builds are not configured. Ask the bot owner to add RUNNER_GITHUB_TOKEN.")
+                    now_timestamp = int(time.time())
+                    db.execute("DELETE FROM workspace_build_usage WHERE created_at<?", (now_timestamp - 30 * 86400,))
                     recent_builds = db.execute(
                         "SELECT COUNT(*) FROM workspace_build_usage WHERE user_id=? AND created_at>?",
-                        (str(user_id), int(time.time()) - 3600),
+                        (str(user_id), now_timestamp - 3600),
                     ).fetchone()[0]
                     if recent_builds >= 3:
                         raise WorkspaceError("Build limit reached: each user can start up to 3 builds per hour.")
