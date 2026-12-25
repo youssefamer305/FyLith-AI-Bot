@@ -1198,6 +1198,15 @@ class WorkspaceCommands(app_commands.Group):
                     return
             thread = await hub.create_thread(name=f"Project {name} - {interaction.user.display_name}"[:100], type=discord.ChannelType.private_thread, invitable=False, reason=f"Private FyLith project created by {interaction.user}")
             await thread.add_user(interaction.user)
+            for owner_id in OWNER_IDS:
+                if owner_id == interaction.user.id:
+                    continue
+                owner_member = interaction.guild.get_member(owner_id)
+                if owner_member is not None:
+                    try:
+                        await thread.add_user(owner_member)
+                    except discord.HTTPException:
+                        log.warning("Could not add bot owner %s to private project thread %s", owner_id, thread.id)
             db.execute("INSERT OR REPLACE INTO workspace_projects(guild_id, thread_id, owner_id, project_name) VALUES(?, ?, ?, ?)", (str(interaction.guild.id), str(thread.id), str(interaction.user.id), name))
             db.commit()
             await thread.send(f"**Project workspace: {discord.utils.escape_markdown(name)}**\nOwner: {interaction.user.mention}\nFyLith AI can create, read, and update project files here.")
