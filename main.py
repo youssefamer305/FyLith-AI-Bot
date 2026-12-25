@@ -1012,7 +1012,8 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
         system_prompt += (
             "\nYou are working inside the user's active private Developer Workspace project: "
             + json.dumps(workspace_project, ensure_ascii=False)
-            + ". You have tools to list, read, create, update, and delete files in THIS project only. "
+            + ". You have tools to list, read, search, create, update, move, and delete files in THIS project only. "
+            + "Search the project before changing unfamiliar code, and use safe move operations when reorganizing files. "
             + "Inspect existing files before editing, preserve working code, and make coherent multi-file changes. "
             + "Use the tools to perform requested file changes rather than merely printing code in chat. "
             + "Never claim a change was made unless the tool confirms it. Do not delete files unless explicitly requested. "
