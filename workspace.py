@@ -127,3 +127,30 @@ def export_project(user_id: int, project: str) -> BytesIO:
                 archive.write(path, path.relative_to(root).as_posix())
     output.seek(0)
     return output
+
+
+def ai_workspace_tool(user_id: int, project: str, tool_name: str, arguments: dict) -> dict:
+    """Dispatch a narrowly scoped AI file operation inside one owned project."""
+    if not isinstance(arguments, dict):
+        raise WorkspaceError("Tool arguments must be an object.")
+    if tool_name == "workspace_list_files":
+        return {"files": list_files(user_id, project)}
+    if tool_name == "workspace_read_file":
+        path = str(arguments.get("path", ""))
+        data = read_file(user_id, project, path)
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return {"path": path, "binary": True, "bytes": len(data), "content": "Binary file; use project export to download it."}
+        return {"path": path, "content": content[:16000], "truncated": len(content) > 16000}
+    if tool_name == "workspace_write_file":
+        path = str(arguments.get("path", ""))
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise WorkspaceError("File content must be text.")
+        size = write_file(user_id, project, path, content.encode("utf-8"))
+        return {"path": path, "bytes_written": size}
+    if tool_name == "workspace_delete_file":
+        path = str(arguments.get("path", ""))
+        return {"path": path, "deleted": delete_file(user_id, project, path)}
+    raise WorkspaceError("Unknown workspace tool.")
