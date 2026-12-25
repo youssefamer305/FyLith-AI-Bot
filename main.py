@@ -1069,6 +1069,61 @@ class WorkspaceCommands(app_commands.Group):
     def __init__(self):
         super().__init__(name="workspace", description="Manage your private coding projects")
 
+    @app_commands.command(name="setup", description="Configure the private project hub (administrators)")
+    async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if interaction.guild is None or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only server administrators can configure the workspace hub.", ephemeral=True)
+            return
+        perms = channel.permissions_for(interaction.guild.me)
+        required = ("view_channel", "send_messages", "create_private_threads", "manage_threads")
+        if not all(getattr(perms, name, False) for name in required):
+            await interaction.response.send_message("I need View Channel, Send Messages, Create Private Threads, and Manage Threads in that channel.", ephemeral=True)
+            return
+        set_workspace_setting(interaction.guild.id, "hub_channel_id", channel.id)
+        await interaction.response.send_message(f"Private project hub set to {channel.mention}. Projects will use private threads.", ephemeral=True)
+
+    @app_commands.command(name="allow_role", description="Allow a role to create private projects")
+    async def allow_role(self, interaction: discord.Interaction, role: discord.Role):
+        if interaction.guild is None or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only administrators can configure workspace access.", ephemeral=True)
+            return
+        db.execute("INSERT OR IGNORE INTO workspace_allowed_roles(guild_id, role_id) VALUES(?, ?)", (str(interaction.guild.id), str(role.id)))
+        db.commit()
+        await interaction.response.send_message(f"{role.mention} can now create private projects.", ephemeral=True)
+
+    @app_commands.command(name="remove_role", description="Remove a role's project creation access")
+    async def remove_role(self, interaction: discord.Interaction, role: discord.Role):
+        if interaction.guild is None or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only administrators can configure workspace access.", ephemeral=True)
+            return
+        db.execute("DELETE FROM workspace_allowed_roles WHERE guild_id=? AND role_id=?", (str(interaction.guild.id), str(role.id)))
+        db.commit()
+        await interaction.response.send_message(f"Removed project creation access from {role.mention}.", ephemeral=True)
+
+    @app_commands.command(name="manager_role", description="Allow a role to manage all private project threads")
+    async def manager_role(self, interaction: discord.Interaction, role: discord.Role):
+        if interaction.guild is None or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only administrators can configure workspace managers.", ephemeral=True)
+            return
+        hub_id = workspace_setting(interaction.guild.id, "hub_channel_id")
+        hub = interaction.guild.get_channel(int(hub_id)) if hub_id.isdigit() else None
+        if not isinstance(hub, discord.TextChannel):
+            await interaction.response.send_message("Set the hub first with /ai workspace setup.", ephemeral=True)
+            return
+        overwrite = hub.overwrites_for(role)
+        overwrite.view_channel = True
+        overwrite.send_messages = False
+        overwrite.create_private_threads = False
+        overwrite.manage_threads = True
+        try:
+            await hub.set_permissions(role, overwrite=overwrite, reason="FyLith AI workspace manager role")
+        except discord.HTTPException:
+            await interaction.response.send_message("I couldn't update that role's channel permissions.", ephemeral=True)
+            return
+        db.execute("INSERT OR IGNORE INTO workspace_manager_roles(guild_id, role_id) VALUES(?, ?)", (str(interaction.guild.id), str(role.id)))
+        db.commit()
+        await interaction.response.send_message(f"{role.mention} can view and manage private project threads. This role needs Manage Threads on the hub.", ephemeral=True)
+
     @app_commands.command(name="create", description="Create a private project workspace")
     @app_commands.describe(project="A short project name")
     async def create(self, interaction: discord.Interaction, project: str):
