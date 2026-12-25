@@ -10,6 +10,7 @@ from urllib.parse import quote
 import aiohttp
 
 SUPPORTED_BUILD_TYPES = {"python", "gradle"}
+SUPPORTED_JAVA_VERSIONS = {"17", "21", "25"}
 MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 API_ROOT = "https://api.github.com"
 
@@ -39,10 +40,13 @@ async def start_github_build(
     token: str,
     repository: str = "youssefamer305/FyLith-AI-Bot",
     workflow: str = "workspace-build.yml",
+    java_version: str = "21",
 ) -> dict:
     """Upload a short-lived private release asset and dispatch its isolated build."""
     if kind not in SUPPORTED_BUILD_TYPES:
         raise GitHubRunnerError("Supported build types are python and gradle.")
+    if java_version not in SUPPORTED_JAVA_VERSIONS:
+        raise GitHubRunnerError("Supported Java versions are 17, 21, and 25.")
     if not token or not token.strip():
         raise GitHubRunnerError("GitHub build integration is not configured.")
     if not isinstance(archive, bytes) or not archive or len(archive) > MAX_ARCHIVE_BYTES:
@@ -96,6 +100,7 @@ async def start_github_build(
                         "job_id": job_id,
                         "release_tag": tag,
                         "kind": kind,
+                        "java_version": java_version,
                     },
                 },
             )
@@ -133,6 +138,7 @@ async def start_github_build(
                         return {
                             "job_id": job_id,
                             "kind": kind,
+                            "java_version": java_version,
                             "run_url": run_url,
                             "status": run.get("status", "queued"),
                             "run_id": run.get("id"),
@@ -143,6 +149,7 @@ async def start_github_build(
     return {
         "job_id": job_id,
         "kind": kind,
+        "java_version": java_version,
         "run_url": run_url,
         "status": "dispatched",
     }
