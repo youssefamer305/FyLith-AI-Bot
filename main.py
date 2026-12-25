@@ -206,11 +206,11 @@ async def health(_request):
 
 def remember_explicit_context(user_id, text):
     """Store only short, explicit, non-sensitive remember/preference statements."""
-    match = re.search(r"\b(?:remember that|please remember|i prefer|i like)\s+(.{3,240})", text, re.IGNORECASE)
+    match = re.search(r"\b(?:remember that|please remember|i prefer|i like)\s+(.{3,240})|(?:افتكر ان|افتكر إن|خليك فاكر ان|خليك فاكر إن|انا بحب|أنا بحب|انا بفضل|أنا بفضل)\s+(.{3,240})", text, re.IGNORECASE)
     if not match:
         return
-    candidate = match.group(1).strip(" .!\n\t")
-    blocked_terms = ("password", "api key", "token", "secret", "address", "phone number", "medical", "diagnosis", "medication", "religion", "political", "sexual", "bank account", "credit card")
+    candidate = (match.group(1) or match.group(2) or "").strip(" .!\n\t")
+    blocked_terms = ("password", "api key", "token", "secret", "address", "phone number", "medical", "diagnosis", "medication", "religion", "political", "sexual", "bank account", "credit card", "anxiety", "depression", "mental health", "disorder", "illness", "disease", "therapy", "doctor", "injury", "weight", "eating disorder", "كلمة السر", "باسورد", "عنوان", "رقم تليفون", "رقم هاتف", "مرض", "علاج", "دكتور", "حساب بنكي", "بطاقة", "سياسة", "دين", "جنسي")
     if not candidate or any(term in candidate.lower() for term in blocked_terms):
         return
     db.execute(
