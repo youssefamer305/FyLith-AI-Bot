@@ -1296,7 +1296,7 @@ class WorkspaceCommands(app_commands.Group):
             if not matches:
                 await interaction.response.send_message("No matches found in this project.", ephemeral=True)
                 return
-            body = "\\n".join(
+            body = "\n".join(
                 f"`{item['path']}:{item['line']}` — {item['text']}"
                 for item in matches
             )
