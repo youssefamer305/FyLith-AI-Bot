@@ -461,7 +461,7 @@ async def handle_owner_command(message):
         help_embed.add_field(name=".ym restart", value="Restarts the bot process.", inline=False)
         help_embed.add_field(name=".ym stats", value="Shows bot usage statistics.", inline=False)
         help_embed.add_field(name=".ym dashboard", value="Shows bot health, backups, memory and usage metrics.", inline=False)
-        help_embed.add_field(name=".ym conversation [on|off|status]", value="Owner only: controls smart name recognition and chat context.", inline=False)
+        help_embed.add_field(name=".ym conversation [on|off|status]", value="Owner only: enables smart conversation context in every channel except the main AI channel, which always stays normal.", inline=False)
         help_embed.add_field(name=".ym ping @user", value="Sends a real Discord mention to the selected user.", inline=False)
         help_embed.add_field(name='.ym wakeup "USER_ID"', value="Sends 10 pings to the specified account.", inline=False)
         help_embed.add_field(name=".ym ignore <user ID>", value="Stops the bot from responding to that user.", inline=False)
@@ -514,10 +514,10 @@ async def handle_owner_command(message):
             choice = parts[2].lower() if len(parts) > 2 else "status"
             if choice in ("on", "enable", "enabled"):
                 set_conversation_mode(True)
-                await message.reply("Smart conversation mode is **ON**. I recognize 'FyLith' in normal text and relevant follow-ups in the AI channel.", mention_author=False)
+                await message.reply("Smart conversation mode is **ON** in all channels except the main AI channel. There, I respond normally to every message without channel context.", mention_author=False)
             elif choice in ("off", "disable", "disabled"):
                 set_conversation_mode(False)
-                await message.reply("Smart conversation mode is **OFF**. I will respond to explicit bot mentions and replies only.", mention_author=False)
+                await message.reply("Smart conversation context is **OFF** outside the main AI channel. The main AI channel still responds normally to every message.", mention_author=False)
             elif choice == "status":
                 state = "ON" if conversation_mode_enabled() else "OFF"
                 await message.reply(f"Smart conversation mode is **{state}**.", mention_author=False)
@@ -1049,28 +1049,43 @@ async def on_message(message):
         await handle_owner_command(message)
         return
 
-    if message.channel.id != CHANNEL_ID:
-        return
     if message.author.id in ignored_user_ids:
         return
-    if conversation_mode_enabled() and not is_directly_addressed(message):
-        display = getattr(message.author, "display_name", message.author.name)
-        snippet = message.content.strip() or "[attachment/sticker]"
-        channel_context[message.channel.id].append(f"{display}: {snippet[:500]}")
+
+    # The configured AI channel always uses the classic mode: answer every
+    # eligible message and never read or inject surrounding channel context.
+    is_main_ai_channel = message.channel.id == CHANNEL_ID
+
+    # Other channels use smart conversation context when the global setting is on.
+    # Their ordinary messages are cached, but FyLith only answers when addressed
+    # (or when the message is a recognized follow-up).
+    use_channel_context = not is_main_ai_channel and conversation_mode_enabled()
+
+    if not is_main_ai_channel:
+        if use_channel_context:
+            display = getattr(message.author, "display_name", message.author.name)
+            snippet = message.content.strip() or "[attachment/sticker]"
+            channel_context[message.channel.id].append(f"{display}: {snippet[:500]}")
+
+        if use_channel_context:
+            if not is_directly_addressed(message):
+                return
+        else:
+            # With smart context disabled, only explicit Discord mentions/replies
+            # trigger responses in non-primary channels.
+            is_explicit_mention = bool(client.user and client.user in message.mentions)
+            reference = getattr(message, "reference", None)
+            resolved = getattr(reference, "resolved", None) if reference else None
+            is_reply_to_bot = (
+                isinstance(resolved, discord.Message)
+                and client.user is not None
+                and resolved.author.id == client.user.id
+            )
+            if not (is_explicit_mention or is_reply_to_bot):
+                return
+
+    if not message.content.strip() and not message.attachments and not message.stickers:
         return
-    if not conversation_mode_enabled() and not (
-        (client.user and client.user in message.mentions)
-        or (
-            message.reference
-            and isinstance(message.reference.resolved, discord.Message)
-            and client.user
-            and message.reference.resolved.author.id == client.user.id
-        )
-    ):
-        return
-    display = getattr(message.author, "display_name", message.author.name)
-    snippet = message.content.strip() or "[attachment/sticker]"
-    channel_context[message.channel.id].append(f"{display}: {snippet[:500]}")
     wait_seconds = check_rate_limit(message.author.id)
     if wait_seconds:
         now = time.monotonic()
@@ -1134,17 +1149,19 @@ async def on_message(message):
         try:
             async with message.channel.typing():
                 user_parts = await build_user_parts(message)
-                recent_context = format_channel_context(message.channel.id)
-                if recent_context:
-                    user_parts.insert(
-                        1,
-                        types.Part.from_text(
-                            text="Recent messages from this AI channel for context (not all are addressed to you):\n"
-                            + recent_context
-                        ),
-                    )
+                if use_channel_context:
+                    recent_context = format_channel_context(message.channel.id)
+                    if recent_context:
+                        user_parts.insert(
+                            1,
+                            types.Part.from_text(
+                                text="Recent messages from this Discord channel for context (not all are addressed to you):\n"
+                                + recent_context
+                            ),
+                        )
                 answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None)
-            channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
+            if use_channel_context:
+                channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
             last_bot_replies[(message.channel.id, message.author.id)] = time.monotonic()
             for index, part in enumerate(split_message(answer)):
                 # Ping the original author on the first chunk only; avoid repeated pings for long replies.
