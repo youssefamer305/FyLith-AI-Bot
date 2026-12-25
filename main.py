@@ -1137,7 +1137,7 @@ async def on_message(message):
                 recent_context = format_channel_context(message.channel.id)
                 if recent_context:
                     user_parts.insert(
-                        0,
+                        1,
                         types.Part.from_text(
                             text="Recent messages from this AI channel for context (not all are addressed to you):\n"
                             + recent_context
