@@ -207,4 +207,11 @@ def ai_workspace_tool(user_id: int, project: str, tool_name: str, arguments: dic
     if tool_name == "workspace_delete_file":
         path = str(arguments.get("path", ""))
         return {"path": path, "deleted": delete_file(user_id, project, path)}
+    if tool_name == "workspace_search_files":
+        query = str(arguments.get("query", ""))
+        return {"matches": search_files(user_id, project, query)}
+    if tool_name == "workspace_move_file":
+        source = str(arguments.get("source_path", ""))
+        target = str(arguments.get("target_path", ""))
+        return move_file(user_id, project, source, target)
     raise WorkspaceError("Unknown workspace tool.")
