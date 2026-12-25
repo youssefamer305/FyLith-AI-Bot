@@ -118,6 +118,60 @@ def delete_file(user_id: int, project: str, relative_path: str) -> bool:
     return True
 
 
+def search_files(user_id: int, project: str, query: str, limit: int = 20) -> list[dict]:
+    """Search UTF-8 project files without reading unbounded or binary content."""
+    needle = (query or "").strip().casefold()
+    if not needle:
+        raise WorkspaceError("Enter text to search for.")
+    if len(needle) > 200:
+        raise WorkspaceError("Search text is limited to 200 characters.")
+    root = _project_root(user_id, project)
+    results = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                continue
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if needle in line.casefold():
+                results.append({
+                    "path": path.relative_to(root).as_posix(),
+                    "line": line_number,
+                    "text": line[:500],
+                })
+                if len(results) >= max(1, min(int(limit), 50)):
+                    return results
+    return results
+
+
+def move_file(user_id: int, project: str, source_path: str, target_path: str) -> dict:
+    """Move or rename a file inside the same project; never overwrite a destination."""
+    root = _project_root(user_id, project)
+    source = _safe_file_path(root, source_path)
+    target = _safe_file_path(root, target_path)
+    if not source.is_file() or source.is_symlink():
+        raise WorkspaceError("Source file not found.")
+    if target.exists():
+        raise WorkspaceError("The destination already exists; no files were overwritten.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(target)
+    parent = source.parent
+    while parent != root:
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+    return {
+        "source": source_path,
+        "target": target.relative_to(root).as_posix(),
+    }
+
+
 def export_project(user_id: int, project: str) -> BytesIO:
     root = _project_root(user_id, project)
     output = BytesIO()
