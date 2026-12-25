@@ -22,6 +22,11 @@ Optional:
 - `MAX_HISTORY_TURNS`: defaults to `8`.
 - `MAX_OUTPUT_TOKENS`: defaults to `700`.
 - `SYSTEM_PROMPT`: custom assistant instructions.
+- `BOT_BACKUP_DIR`: defaults to `data/backups`; store it on persistent storage.
+- `BACKUP_INTERVAL_SECONDS`: defaults to `21600` (six hours); the bot also creates a backup on startup and keeps the newest seven.
+- `RATE_LIMIT_COUNT`: defaults to `5` AI messages per user in the configured window.
+- `RATE_LIMIT_WINDOW`: defaults to `30` seconds.
+- `AI_CONCURRENCY`: defaults to `3` simultaneous Gemini requests.
 
 Never commit real tokens or API keys to GitHub, and never send them in chat. Add them only through your hosting provider's private environment-variable settings.
 
@@ -55,7 +60,16 @@ If the repository is private, authorize FadeHost to access this repository only.
 
 - Automatically replies only in the configured channel.
 - Ignores bot messages and webhooks.
-- Saves separate conversation history and AI mode preferences per user in SQLite.
+- Saves separate conversation history, AI mode preferences, and personal character choices per user in SQLite.
+- Persistent opt-in memory: only short, non-sensitive details users explicitly phrase as `remember that`, `I prefer`, or `I like` are saved. `.ym clear` removes both the user's chat history and saved memory.
+- Automatic retry with exponential backoff for temporary Gemini/network failures, plus a concurrency limit to protect API quotas.
+- Per-user anti-spam rate limiting (default: 5 messages per 30 seconds) in the AI channel.
+- Automatic SQLite backups on startup and every six hours by default; keeps the newest seven backup files. Backups must be placed on persistent host storage to survive container replacement.
+- Owner-only `.ym dashboard` shows uptime, message/user counts, database status, memory totals, server knowledge totals, and backup count.
+- `/ai knowledge` lets server administrators add, list, and remove server-specific reference information for the AI. Knowledge is isolated by server and treated as untrusted reference data.
+- `/ai safety` lets server administrators select `standard` or `strict` safety behavior for their server.
+- `/healthz` reports Discord connectivity, database health, model, and uptime; it returns HTTP 503 when a core health check fails.
+- The AI is instructed to respond in the language of the latest user message and to protect secrets and private data.
 - Any member can use `/ai character` to view or set a personal AI persona (enter `off` to reset it). Character choices are stored separately per user in SQLite.
 - Any member can use `/ai imagine` to generate an image from a prompt.
 - Supports `.ym clear` to clear your saved conversation history.
@@ -65,6 +79,5 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Owner-only `.ym stats` reports processed messages, unique users, uptime, and model.
 - Uses each member's Discord display name in the conversation.
 - Replies without pinging the original author.
-- `/healthz` and `/` expose a simple health endpoint.
 - SQLite data is stored at `data/bot.db` by default. Configure a persistent disk/volume at the host and point `BOT_DB_PATH` to a path on it; otherwise the database may be lost when the host replaces the container.
 - Free hosting availability, resource limits, and uptime policies can change. Check the provider's current plan before deploying.
