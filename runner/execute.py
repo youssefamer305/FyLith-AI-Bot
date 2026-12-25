@@ -35,7 +35,7 @@ def extract_project(archive: Path, destination: Path) -> None:
     count = 0
     with zipfile.ZipFile(archive) as bundle:
         for item in bundle.infolist():
-            name = item.filename.replace("\\\\", "/")
+            name = item.filename.replace("\\", "/")
             path = PurePosixPath(name)
             mode = item.external_attr >> 16
             if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
@@ -81,6 +81,7 @@ def run_job(archive: Path, kind: str, timeout: int) -> int:
     with tempfile.TemporaryDirectory(prefix="fylith-job-") as temporary:
         project = Path(temporary) / "project"
         project.mkdir()
+        project.chmod(0o777)
         extract_project(archive, project)
         command = build_command(kind, project)
         network = "bridge" if os.getenv("RUNNER_ALLOW_NETWORK", "").lower() == "true" else "none"
@@ -92,15 +93,20 @@ def run_job(archive: Path, kind: str, timeout: int) -> int:
             "--cpus", "2",
             "--pids-limit", "256",
             "--read-only",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+            "--tmpfs", "/tmp:rw,nosuid,size=512m",
             "--user", "10001:10001",
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
+            "--env", "HOME=/tmp",
             "--mount", f"type=bind,src={project},dst=/workspace,rw",
             "--workdir", "/workspace",
             IMAGES[kind],
             *command,
         ]
+        if kind == "gradle":
+            docker_command[docker_command.index(IMAGES[kind]):docker_command.index(IMAGES[kind])] = [
+                "--env", "GRADLE_USER_HOME=/tmp/gradle-home"
+            ]
         print(f"Build type: {kind}")
         print(f"Network: {network}")
         print(f"Timeout: {timeout}s")
