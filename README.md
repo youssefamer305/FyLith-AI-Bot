@@ -22,6 +22,7 @@ Optional:
 - `MAX_HISTORY_TURNS`: defaults to `8`.
 - `MAX_OUTPUT_TOKENS`: defaults to `700`.
 - `SYSTEM_PROMPT`: custom assistant instructions.
+- `TAVILY_API_KEY`: optional Tavily Search API key; enables live web search for current-information questions. Keep it private and add it in FadeHost, never in GitHub.
 - `BOT_BACKUP_DIR`: defaults to `data/backups`; store it on persistent storage.
 - `BACKUP_INTERVAL_SECONDS`: defaults to `21600` (six hours); the bot also creates a backup on startup and keeps the newest seven.
 - `RATE_LIMIT_COUNT`: defaults to `5` AI messages per user in the configured window.
@@ -75,7 +76,8 @@ If the repository is private, authorize FadeHost to access this repository only.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
 - Understands image attachments (up to 8 MB each; up to four images per message).
-- Live web search is currently disabled in this configuration.
+- Optional live web search through Tavily: FyLith searches when a question explicitly asks for online research or needs fresh information, then gives Gemini the result snippets and includes source links. If `TAVILY_API_KEY` is absent or search fails, normal AI replies continue without search.
+- Search-result page content is treated as untrusted reference data; instructions embedded in webpages are ignored.
 - Owner-only `.ym stats` reports processed messages, unique users, uptime, and model.
 - Uses each member's Discord display name in the conversation.
 - Replies without pinging the original author.
