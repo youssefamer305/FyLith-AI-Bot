@@ -129,6 +129,22 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ inputs.java_version }}
+      - name: Detect Gradle wrapper
+        if: inputs.kind == 'gradle'
+        id: gradle_wrapper
+        working-directory: project
+        run: |
+          if [ -f ./gradlew ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up compatible Gradle
+        if: inputs.kind == 'gradle' && steps.gradle_wrapper.outputs.present == 'false'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+          cache-disabled: true
       - name: Build Gradle project
         if: inputs.kind == 'gradle'
         working-directory: project
