@@ -24,7 +24,7 @@ from workspace import (
     list_files, list_projects, read_file, write_file, ai_workspace_tool,
     search_files, move_file,
 )
-from github_runner import GitHubRunnerError, start_github_build
+from github_runner import GitHubRunnerError, get_build_logs, get_build_run, start_github_build
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("discord-ai")
@@ -160,6 +160,7 @@ last_bot_replies = {}
 ai_semaphore = asyncio.Semaphore(AI_CONCURRENCY)
 backup_task = None
 monitor_task = None
+build_monitor_tasks = set()
 
 
 def load_history(user_id):
@@ -959,7 +960,53 @@ def format_web_sources(results):
     return "\n\n".join(lines)
 
 
-async def generate_reply(user_id, display_name, message, guild_id=None, workspace_owner_id=None, workspace_project=None):
+async def monitor_workspace_build(channel_id, job_id, run_id, run_url):
+    """Post the final status and a short log excerpt into the private project thread."""
+    run_data = None
+    for _ in range(150):
+        await asyncio.sleep(10)
+        try:
+            run_data = await get_build_run(
+                RUNNER_GITHUB_TOKEN, RUNNER_GITHUB_REPOSITORY, run_id
+            )
+        except Exception:
+            log.exception("Could not poll GitHub build %s", job_id)
+            continue
+        if run_data.get("status") == "completed":
+            break
+    else:
+        run_data = run_data or {}
+    channel = client.get_channel(int(channel_id))
+    if channel is None:
+        try:
+            channel = await client.fetch_channel(int(channel_id))
+        except discord.HTTPException:
+            log.warning("Could not find project thread for build %s", job_id)
+            return
+    if not isinstance(channel, discord.Thread):
+        return
+    if run_data.get("status") != "completed":
+        await channel.send(
+            f"Build `{job_id[:8]}` is still running or its status could not be checked. Track it here: {run_url}",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    conclusion = run_data.get("conclusion") or "unknown"
+    try:
+        logs = await get_build_logs(
+            RUNNER_GITHUB_TOKEN, RUNNER_GITHUB_REPOSITORY, run_id
+        )
+    except Exception:
+        log.exception("Could not retrieve logs for build %s", job_id)
+        logs = "Build logs could not be retrieved."
+    excerpt = (logs or "No build output was returned.").replace("```", "'''")[-850:]
+    await channel.send(
+        f"**Build `{job_id[:8]}`: {conclusion.upper()}**\n{run_url}\n```text\n{excerpt}\n```",
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+async def generate_reply(user_id, display_name, message, guild_id=None, workspace_owner_id=None, workspace_project=None, workspace_channel_id=None):
     history_key = f"workspace:{guild_id}:{workspace_project}:{user_id}" if workspace_project else user_id
     history = histories[history_key]
     if not history:
@@ -1068,6 +1115,13 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
                         archive, build_kind, RUNNER_GITHUB_TOKEN,
                         RUNNER_GITHUB_REPOSITORY, RUNNER_GITHUB_WORKFLOW,
                     )
+                    if tool_result.get("run_id") and workspace_channel_id:
+                        task = asyncio.create_task(monitor_workspace_build(
+                            workspace_channel_id, tool_result["job_id"],
+                            tool_result["run_id"], tool_result["run_url"],
+                        ))
+                        build_monitor_tasks.add(task)
+                        task.add_done_callback(build_monitor_tasks.discard)
                     db.execute(
                         "INSERT INTO workspace_build_usage(job_id, user_id, created_at, project_name) VALUES(?, ?, ?, ?)",
                         (tool_result["job_id"], str(user_id), int(time.time()), workspace_project),
@@ -1712,7 +1766,7 @@ async def on_message(message):
                                 + recent_context
                             ),
                         )
-                answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None, workspace_owner_id=int(project_owner_id) if is_project_thread else None, workspace_project=project_name if is_project_thread else None)
+                answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None, workspace_owner_id=int(project_owner_id) if is_project_thread else None, workspace_project=project_name if is_project_thread else None, workspace_channel_id=message.channel.id if is_project_thread else None)
             if use_channel_context:
                 channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
             last_bot_replies[(message.channel.id, message.author.id)] = time.monotonic()
