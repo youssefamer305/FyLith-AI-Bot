@@ -49,6 +49,30 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(workspace.delete_file(1001, "demo", "remove.txt"))
         self.assertFalse(workspace.delete_file(1001, "demo", "remove.txt"))
 
+    def test_search_files_returns_matching_lines(self):
+        workspace.write_file(1001, "demo", "src/main.py", b"def greet():\n    return 'hello'\n")
+        results = workspace.search_files(1001, "demo", "HELLO")
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["path"], "src/main.py")
+        self.assertEqual(results[0]["line"], 2)
+
+    def test_move_file_does_not_overwrite(self):
+        workspace.write_file(1001, "demo", "old/name.txt", b"keep")
+        result = workspace.move_file(1001, "demo", "old/name.txt", "src/name.txt")
+        self.assertEqual(result["target"], "src/name.txt")
+        self.assertEqual(workspace.read_file(1001, "demo", "src/name.txt"), b"keep")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.move_file(1001, "demo", "src/name.txt", "src/name.txt")
+
+    def test_ai_search_and_move_tools(self):
+        workspace.write_file(1001, "demo", "README.md", b"# FyLith")
+        search = workspace.ai_workspace_tool(1001, "demo", "workspace_search_files", {"query": "fylith"})
+        self.assertEqual(search["matches"][0]["path"], "README.md")
+        moved = workspace.ai_workspace_tool(1001, "demo", "workspace_move_file", {
+            "source_path": "README.md", "target_path": "docs/README.md"
+        })
+        self.assertEqual(moved["target"], "docs/README.md")
+
 
 if __name__ == "__main__":
     unittest.main()
