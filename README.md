@@ -73,6 +73,10 @@ If the repository is private, authorize FadeHost to access this repository only.
 - The AI is instructed to respond in the language of the latest user message and to protect secrets and private data.
 - Any member can use `/ai character` to view or set a personal AI persona (enter `off` to reset it). Character choices are stored separately per user in SQLite.
 - Any member can use `/ai imagine` to generate an image from a prompt.
+- FyLith can use standard Unicode emoji and the exact custom emoji available in its current Discord server (including animated custom emoji).
+- `/ai workspace create|list|write|read|delete|export` provides each user with private, isolated project files. Workspaces support nested paths, text entry or file uploads, and ZIP export. Each file is limited to 2 MB, each project to 25 MB and 150 files. Set `WORKSPACE_ROOT` to a persistent host volume so projects survive redeploys.
+- Developer Workspace currently manages project files only. It does not execute untrusted code or build scripts on the bot host; isolated build/test execution is a separate future stage.
+- Coding requests use a higher output-token budget (`CODE_MAX_OUTPUT_TOKENS`, default 6,000) and a dedicated software-development prompt.
 - Supports `.ym clear` to clear your saved conversation history.
 - Supports `.ym mode` to view modes and `.ym mode default|professional|funny|sarcastic` to change your style.
 - Understands image attachments (up to 8 MB each; up to four images per message).
