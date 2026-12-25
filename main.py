@@ -1127,11 +1127,35 @@ class WorkspaceCommands(app_commands.Group):
     @app_commands.command(name="create", description="Create a private project workspace")
     @app_commands.describe(project="A short project name")
     async def create(self, interaction: discord.Interaction, project: str):
+        if interaction.guild is None:
+            await interaction.response.send_message("Create projects inside a server.", ephemeral=True)
+            return
+        if not workspace_role_allowed(interaction.user):
+            await interaction.response.send_message("Project creation is limited to Server Boosters and administrator-approved custom roles.", ephemeral=True)
+            return
+        hub_id = workspace_setting(interaction.guild.id, "hub_channel_id")
+        hub = interaction.guild.get_channel(int(hub_id)) if hub_id.isdigit() else None
+        if not isinstance(hub, discord.TextChannel):
+            await interaction.response.send_message("The private project hub is not configured. Ask an administrator to run /ai workspace setup.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             name = create_project(interaction.user.id, project)
-            await interaction.response.send_message(f"Created your private workspace {discord.utils.escape_markdown(name)}.", ephemeral=True)
-        except WorkspaceError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
+            exists = db.execute("SELECT thread_id FROM workspace_projects WHERE guild_id=? AND owner_id=? AND project_name=?", (str(interaction.guild.id), str(interaction.user.id), name)).fetchone()
+            if exists:
+                thread = interaction.guild.get_thread(int(exists[0]))
+                if thread:
+                    await interaction.followup.send(f"Your project already exists: {thread.mention}", ephemeral=True)
+                    return
+            thread = await hub.create_thread(name=f"Project {name} - {interaction.user.display_name}"[:100], type=discord.ChannelType.private_thread, invitable=False, reason=f"Private FyLith project created by {interaction.user}")
+            await thread.add_user(interaction.user)
+            db.execute("INSERT OR REPLACE INTO workspace_projects(guild_id, thread_id, owner_id, project_name) VALUES(?, ?, ?, ?)", (str(interaction.guild.id), str(thread.id), str(interaction.user.id), name))
+            db.commit()
+            await thread.send(f"**Project workspace: {discord.utils.escape_markdown(name)}**\nOwner: {interaction.user.mention}\nFyLith AI can create, read, and update project files here.")
+            await interaction.followup.send(f"Created your private project: {thread.mention}", ephemeral=True)
+        except (WorkspaceError, discord.HTTPException) as exc:
+            log.exception("Could not create private workspace thread")
+            await interaction.followup.send(f"Could not create the project: {exc}", ephemeral=True)
 
     @app_commands.command(name="list", description="List your private projects and their files")
     async def list(self, interaction: discord.Interaction, project: str = ""):
