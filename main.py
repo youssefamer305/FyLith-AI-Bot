@@ -1112,7 +1112,7 @@ class WorkspaceCommands(app_commands.Group):
             await interaction.response.send_message("Only server administrators can configure the workspace hub.", ephemeral=True)
             return
         perms = channel.permissions_for(interaction.guild.me)
-        required = ("view_channel", "send_messages", "create_private_threads", "manage_threads")
+        required = ("view_channel", "send_messages", "send_messages_in_threads", "create_private_threads", "manage_threads")
         if not all(getattr(perms, name, False) for name in required):
             await interaction.response.send_message("I need View Channel, Send Messages, Create Private Threads, and Manage Threads in that channel.", ephemeral=True)
             return
@@ -1216,6 +1216,11 @@ class WorkspaceCommands(app_commands.Group):
                 if owner_id == interaction.user.id:
                     continue
                 owner_member = interaction.guild.get_member(owner_id)
+                if owner_member is None:
+                    try:
+                        owner_member = await interaction.guild.fetch_member(owner_id)
+                    except discord.HTTPException:
+                        owner_member = None
                 if owner_member is not None:
                     try:
                         await thread.add_user(owner_member)
