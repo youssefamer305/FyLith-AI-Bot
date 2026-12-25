@@ -24,6 +24,7 @@ from workspace import (
     list_files, list_projects, read_file, write_file, ai_workspace_tool,
     search_files, move_file,
 )
+from github_runner import GitHubRunnerError, start_github_build
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("discord-ai")
@@ -31,6 +32,9 @@ log = logging.getLogger("discord-ai")
 DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
+RUNNER_GITHUB_TOKEN = os.getenv("RUNNER_GITHUB_TOKEN", "").strip()
+RUNNER_GITHUB_REPOSITORY = os.getenv("RUNNER_GITHUB_REPOSITORY", "youssefamer305/FyLith-AI-Bot").strip()
+RUNNER_GITHUB_WORKFLOW = os.getenv("RUNNER_GITHUB_WORKFLOW", "workspace-build.yml").strip()
 CHANNEL_ID = int(os.environ["AI_CHANNEL_ID"])
 PRIMARY_OWNER_ID = 1142545611707646124
 OWNER_ID = int(os.getenv("DISCORD_OWNER_ID", str(PRIMARY_OWNER_ID)))
@@ -133,6 +137,10 @@ CREATE TABLE IF NOT EXISTS workspace_projects (
     owner_id TEXT NOT NULL, project_name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(guild_id, owner_id, project_name)
+);
+CREATE TABLE IF NOT EXISTS workspace_build_usage (
+    job_id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL, project_name TEXT NOT NULL
 );
 """)
 db.commit()
@@ -1017,7 +1025,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             + "Inspect existing files before editing, preserve working code, and make coherent multi-file changes. "
             + "Use the tools to perform requested file changes rather than merely printing code in chat. "
             + "Never claim a change was made unless the tool confirms it. Do not delete files unless explicitly requested. "
-            + "You cannot execute builds or tests in this environment; provide exact local build/test commands and state that execution is not available."
+            + ("You can start isolated Python test or Gradle build jobs through the configured GitHub Actions runner when the user explicitly asks. Use the build tool only for an explicit build/test request, choose the correct supported kind, and share the returned Actions URL. The build runs on an ephemeral GitHub-hosted runner, not inside this bot. If the build integration is unavailable or the project needs another build system, explain the limitation and provide exact commands." if RUNNER_GITHUB_TOKEN else "Remote build execution is not configured. Do not claim to run builds or tests; provide exact local build/test commands and state that execution is unavailable.")
         )
     generation_config = types.GenerateContentConfig(
         system_instruction=system_prompt,
@@ -1030,6 +1038,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             types.FunctionDeclaration(name="workspace_delete_file", description="Delete a file from the active private project only when explicitly requested.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
             types.FunctionDeclaration(name="workspace_search_files", description="Search text in UTF-8 files in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"query": types.Schema(type=types.Type.STRING)}, required=["query"])),
             types.FunctionDeclaration(name="workspace_move_file", description="Move or rename a file inside the active private project without overwriting another file.", parameters=types.Schema(type=types.Type.OBJECT, properties={"source_path": types.Schema(type=types.Type.STRING), "target_path": types.Schema(type=types.Type.STRING)}, required=["source_path", "target_path"])),
+            types.FunctionDeclaration(name="workspace_build_project", description="Start an isolated Python test or Gradle build for the active private project only when the user explicitly requests a build or test.", parameters=types.Schema(type=types.Type.OBJECT, properties={"kind": types.Schema(type=types.Type.STRING, enum=["python", "gradle"])}, required=["kind"])),
         ])] if workspace_project and workspace_owner_id else None,
     )
     response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
@@ -1042,11 +1051,32 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
         function_parts = []
         for function_call in function_calls:
             try:
-                tool_result = ai_workspace_tool(
-                    int(workspace_owner_id), workspace_project,
-                    function_call.name, dict(function_call.args or {}),
-                )
-            except WorkspaceError as exc:
+                if function_call.name == "workspace_build_project":
+                    if not RUNNER_GITHUB_TOKEN:
+                        raise WorkspaceError("Remote builds are not configured. Ask the bot owner to add RUNNER_GITHUB_TOKEN.")
+                    recent_builds = db.execute(
+                        "SELECT COUNT(*) FROM workspace_build_usage WHERE user_id=? AND created_at>?",
+                        (str(user_id), int(time.time()) - 3600),
+                    ).fetchone()[0]
+                    if recent_builds >= 3:
+                        raise WorkspaceError("Build limit reached: each user can start up to 3 builds per hour.")
+                    build_kind = str((function_call.args or {}).get("kind", ""))
+                    archive = export_project(int(workspace_owner_id), workspace_project).getvalue()
+                    tool_result = await start_github_build(
+                        archive, build_kind, RUNNER_GITHUB_TOKEN,
+                        RUNNER_GITHUB_REPOSITORY, RUNNER_GITHUB_WORKFLOW,
+                    )
+                    db.execute(
+                        "INSERT INTO workspace_build_usage(job_id, user_id, created_at, project_name) VALUES(?, ?, ?, ?)",
+                        (tool_result["job_id"], str(user_id), int(time.time()), workspace_project),
+                    )
+                    db.commit()
+                else:
+                    tool_result = ai_workspace_tool(
+                        int(workspace_owner_id), workspace_project,
+                        function_call.name, dict(function_call.args or {}),
+                    )
+            except (WorkspaceError, GitHubRunnerError) as exc:
                 tool_result = {"error": str(exc)}
             except Exception:
                 log.exception("AI workspace tool failed")
