@@ -7,7 +7,7 @@ import re
 import sqlite3
 import sys
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 from PIL import Image, ImageSequence
@@ -109,6 +109,10 @@ CREATE TABLE IF NOT EXISTS server_settings (
     guild_id TEXT PRIMARY KEY,
     safety_mode TEXT NOT NULL DEFAULT 'standard'
 );
+CREATE TABLE IF NOT EXISTS bot_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL
+);
 """)
 db.commit()
 
@@ -122,6 +126,8 @@ user_locks = defaultdict(asyncio.Lock)
 ignored_user_ids = set()
 request_times = defaultdict(list)
 rate_notice_times = {}
+channel_context = defaultdict(lambda: deque(maxlen=12))
+last_bot_replies = {}
 ai_semaphore = asyncio.Semaphore(AI_CONCURRENCY)
 backup_task = None
 monitor_task = None
@@ -364,6 +370,55 @@ def is_owner(message):
     return message.author.id in OWNER_IDS
 
 
+def conversation_mode_enabled():
+    row = db.execute("SELECT setting_value FROM bot_settings WHERE setting_key='conversation_mode'").fetchone()
+    return row is None or row[0].lower() not in ("off", "false", "0", "disabled")
+
+
+def set_conversation_mode(enabled):
+    db.execute(
+        "INSERT INTO bot_settings(setting_key, setting_value) VALUES('conversation_mode', ?) "
+        "ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value",
+        ("on" if enabled else "off",),
+    )
+    db.commit()
+
+
+def is_directly_addressed(message):
+    if client.user and client.user in message.mentions:
+        return True
+    reference = getattr(message, "reference", None)
+    resolved = getattr(reference, "resolved", None) if reference else None
+    if isinstance(resolved, discord.Message) and client.user and resolved.author.id == client.user.id:
+        return True
+
+    content = (message.content or "").strip()
+    if not content:
+        return False
+
+    # The bot's name works as plain text; no Discord ping is required.
+    if re.search(r"(?i)\bfylith(?:\s+ai)?\b", content):
+        return True
+
+    # Keep a short conversational window for genuine follow-ups by the same user.
+    last_reply = last_bot_replies.get((message.channel.id, message.author.id))
+    if last_reply and time.monotonic() - last_reply <= 120:
+        follow_up = re.match(
+            r"(?i)^(?:and\b|but\b|also\b|what about\b|why\b|how\b|when\b|where\b|who\b|"
+            r"can you\b|could you\b|would you\b|do you\b|is it\b|are you\b|"
+            r"what do you think\b|explain\b|tell me\b|really\b|wsp\b|sup\b|yo\b|"
+            r"hi\b|hey\b|hello\b|okay\b|ok\b|yes\b|no\b)",
+            content,
+        )
+        if follow_up:
+            return True
+    return False
+
+
+def format_channel_context(channel_id):
+    return "\n".join(channel_context[channel_id])
+
+
 def has_command_access(user_id):
     if int(user_id) in OWNER_IDS:
         return True
@@ -406,6 +461,7 @@ async def handle_owner_command(message):
         help_embed.add_field(name=".ym restart", value="Restarts the bot process.", inline=False)
         help_embed.add_field(name=".ym stats", value="Shows bot usage statistics.", inline=False)
         help_embed.add_field(name=".ym dashboard", value="Shows bot health, backups, memory and usage metrics.", inline=False)
+        help_embed.add_field(name=".ym conversation [on|off|status]", value="Owner only: controls smart name recognition and chat context.", inline=False)
         help_embed.add_field(name=".ym ping @user", value="Sends a real Discord mention to the selected user.", inline=False)
         help_embed.add_field(name='.ym wakeup "USER_ID"', value="Sends 10 pings to the specified account.", inline=False)
         help_embed.add_field(name=".ym ignore <user ID>", value="Stops the bot from responding to that user.", inline=False)
@@ -451,6 +507,22 @@ async def handle_owner_command(message):
                 await message.reply(f"Revoked command access from user {raw_id}.", mention_author=False)
         else:
             await message.reply("Usage: .ym access add <user ID> | remove <user ID> | list", mention_author=False)
+    elif command == "conversation":
+        if not is_owner(message):
+            await message.reply("Only the bot owners can change smart conversation mode.", mention_author=False)
+        else:
+            choice = parts[2].lower() if len(parts) > 2 else "status"
+            if choice in ("on", "enable", "enabled"):
+                set_conversation_mode(True)
+                await message.reply("Smart conversation mode is **ON**. I recognize 'FyLith' in normal text and relevant follow-ups in the AI channel.", mention_author=False)
+            elif choice in ("off", "disable", "disabled"):
+                set_conversation_mode(False)
+                await message.reply("Smart conversation mode is **OFF**. I will respond to explicit bot mentions and replies only.", mention_author=False)
+            elif choice == "status":
+                state = "ON" if conversation_mode_enabled() else "OFF"
+                await message.reply(f"Smart conversation mode is **{state}**.", mention_author=False)
+            else:
+                await message.reply("Usage: .ym conversation [on|off|status]", mention_author=False)
     elif command == "dashboard":
         total_messages = db.execute("SELECT COALESCE(SUM(message_count), 0) FROM user_stats").fetchone()[0]
         total_users = db.execute("SELECT COUNT(*) FROM user_stats").fetchone()[0]
@@ -981,6 +1053,24 @@ async def on_message(message):
         return
     if message.author.id in ignored_user_ids:
         return
+    if conversation_mode_enabled() and not is_directly_addressed(message):
+        display = getattr(message.author, "display_name", message.author.name)
+        snippet = message.content.strip() or "[attachment/sticker]"
+        channel_context[message.channel.id].append(f"{display}: {snippet[:500]}")
+        return
+    if not conversation_mode_enabled() and not (
+        (client.user and client.user in message.mentions)
+        or (
+            message.reference
+            and isinstance(message.reference.resolved, discord.Message)
+            and client.user
+            and message.reference.resolved.author.id == client.user.id
+        )
+    ):
+        return
+    display = getattr(message.author, "display_name", message.author.name)
+    snippet = message.content.strip() or "[attachment/sticker]"
+    channel_context[message.channel.id].append(f"{display}: {snippet[:500]}")
     wait_seconds = check_rate_limit(message.author.id)
     if wait_seconds:
         now = time.monotonic()
@@ -1044,7 +1134,18 @@ async def on_message(message):
         try:
             async with message.channel.typing():
                 user_parts = await build_user_parts(message)
+                recent_context = format_channel_context(message.channel.id)
+                if recent_context:
+                    user_parts.insert(
+                        0,
+                        types.Part.from_text(
+                            text="Recent messages from this AI channel for context (not all are addressed to you):\n"
+                            + recent_context
+                        ),
+                    )
                 answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None)
+            channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
+            last_bot_replies[(message.channel.id, message.author.id)] = time.monotonic()
             for index, part in enumerate(split_message(answer)):
                 # Ping the original author on the first chunk only; avoid repeated pings for long replies.
                 is_first_chunk = index == 0
