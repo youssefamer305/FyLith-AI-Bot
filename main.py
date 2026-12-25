@@ -1083,8 +1083,7 @@ def set_workspace_setting(guild_id, key, value):
 def workspace_role_allowed(member):
     if member.guild_permissions.administrator or member.id in OWNER_IDS:
         return True
-    booster_role = member.guild.premium_subscriber_role
-    if booster_role and booster_role in member.roles:
+    if getattr(member, "premium_since", None) is not None:
         return True
     rows = db.execute("SELECT role_id FROM workspace_allowed_roles WHERE guild_id=?", (str(member.guild.id),)).fetchall()
     allowed = {int(row[0]) for row in rows}
