@@ -962,11 +962,17 @@ async def on_message(message):
             async with message.channel.typing():
                 user_parts = await build_user_parts(message)
                 answer = await generate_reply(message.author.id, display_name, user_parts, message.guild.id if message.guild else None)
-            for part in split_message(answer):
+            for index, part in enumerate(split_message(answer)):
+                # Ping the original author on the first chunk only; avoid repeated pings for long replies.
+                is_first_chunk = index == 0
                 await message.reply(
                     part,
-                    mention_author=False,
-                    allowed_mentions=discord.AllowedMentions.none(),
+                    mention_author=is_first_chunk,
+                    allowed_mentions=(
+                        discord.AllowedMentions(users=[message.author], roles=False, everyone=False)
+                        if is_first_chunk
+                        else discord.AllowedMentions.none()
+                    ),
                 )
         except Exception:
             log.exception("Failed to answer Discord message")
