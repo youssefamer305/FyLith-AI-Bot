@@ -20,6 +20,15 @@ on:
         options:
           - python
           - gradle
+      java_version:
+        description: "Java version for Gradle projects"
+        required: true
+        default: "21"
+        type: choice
+        options:
+          - "17"
+          - "21"
+          - "25"
 
 permissions:
   contents: read
@@ -119,7 +128,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: ${{ inputs.java_version }}
       - name: Build Gradle project
         if: inputs.kind == 'gradle'
         working-directory: project
