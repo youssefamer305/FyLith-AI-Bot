@@ -1172,6 +1172,21 @@ class WorkspaceCommands(app_commands.Group):
         db.commit()
         await interaction.response.send_message(f"{role.mention} can view and manage private project threads. This role needs Manage Threads on the hub.", ephemeral=True)
 
+    @app_commands.command(name="remove_manager_role", description="Remove a role's private project management access")
+    async def remove_manager_role(self, interaction: discord.Interaction, role: discord.Role):
+        if interaction.guild is None or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only administrators can configure workspace managers.", ephemeral=True)
+            return
+        hub_id = workspace_setting(interaction.guild.id, "hub_channel_id")
+        hub = interaction.guild.get_channel(int(hub_id)) if hub_id.isdigit() else None
+        if isinstance(hub, discord.TextChannel):
+            overwrite = hub.overwrites_for(role)
+            overwrite.manage_threads = None
+            await hub.set_permissions(role, overwrite=overwrite, reason="Remove FyLith workspace manager role")
+        db.execute("DELETE FROM workspace_manager_roles WHERE guild_id=? AND role_id=?", (str(interaction.guild.id), str(role.id)))
+        db.commit()
+        await interaction.response.send_message(f"Removed {role.mention} from the workspace manager list.", ephemeral=True)
+
     @app_commands.command(name="create", description="Create a private project workspace")
     @app_commands.describe(project="A short project name")
     async def create(self, interaction: discord.Interaction, project: str):
