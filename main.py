@@ -520,6 +520,10 @@ async def handle_owner_command(message):
 
 
 async def handle_image_command(message):
+    wait_seconds = check_rate_limit(message.author.id)
+    if wait_seconds:
+        await message.reply(f"You are generating requests too quickly. Please wait about {wait_seconds}s.", mention_author=False)
+        return
     prompt = message.content.strip()[len("/ai imagine"):].strip()
     if len(prompt) >= 2 and prompt[0] == chr(34) and prompt[-1] == chr(34):
         prompt = prompt[1:-1].strip()
@@ -802,6 +806,11 @@ class AICommands(app_commands.Group):
             return
         if len(prompt) > 1500:
             await interaction.response.send_message("Please keep the image description under 1,500 characters.", ephemeral=True)
+            return
+
+        wait_seconds = check_rate_limit(interaction.user.id)
+        if wait_seconds:
+            await interaction.response.send_message(f"You are generating requests too quickly. Please wait about {wait_seconds}s.", ephemeral=True)
             return
 
         await interaction.response.defer(thinking=True)
