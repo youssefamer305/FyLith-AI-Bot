@@ -21,6 +21,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile Python source
-        run: python -m py_compile main.py workspace.py
-      - name: Run workspace security tests
+        run: python -m py_compile main.py workspace.py runner/execute.py
+      - name: Run workspace and runner security tests
         run: python -m unittest discover -s tests -v
