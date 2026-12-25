@@ -107,6 +107,15 @@ async def start_github_build(
                 )
             except Exception:
                 pass
+            try:
+                await _request(
+                    session,
+                    "DELETE",
+                    f"{API_ROOT}/repos/{repository}/git/refs/tags/{quote(tag, safe='')}",
+                    expected=(204, 404),
+                )
+            except Exception:
+                pass
             raise
 
         workflow_url = f"https://github.com/{repository}/actions/workflows/{workflow}"
