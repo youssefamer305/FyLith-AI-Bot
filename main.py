@@ -950,7 +950,7 @@ def format_web_sources(results):
     return "\n\n".join(lines)
 
 
-async def generate_reply(user_id, display_name, message, guild_id=None):
+async def generate_reply(user_id, display_name, message, guild_id=None, workspace_owner_id=None, workspace_project=None):
     history = histories[user_id]
     if not history:
         history.extend(load_history(user_id))
@@ -1006,15 +1006,51 @@ async def generate_reply(user_id, display_name, message, guild_id=None):
     )
     contents = list(history)
     contents.append(types.Content(role="user", parts=message))
-    response = await generate_with_retry(
-        model=MODEL,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            max_output_tokens=CODE_MAX_OUTPUT_TOKENS if coding_mode else MAX_OUTPUT_TOKENS,
-            temperature=0.35 if coding_mode else 0.8,
-        ),
+    if workspace_project and workspace_owner_id:
+        system_prompt += (
+            "\nYou are working inside the user's active private Developer Workspace project: "
+            + json.dumps(workspace_project, ensure_ascii=False)
+            + ". You have tools to list, read, create, update, and delete files in THIS project only. "
+            + "Inspect existing files before editing, preserve working code, and make coherent multi-file changes. "
+            + "Use the tools to perform requested file changes rather than merely printing code in chat. "
+            + "Never claim a change was made unless the tool confirms it. Do not delete files unless explicitly requested. "
+            + "You cannot execute builds or tests in this environment; provide exact local build/test commands and state that execution is not available."
+        )
+    generation_config = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        max_output_tokens=CODE_MAX_OUTPUT_TOKENS if coding_mode or workspace_project else MAX_OUTPUT_TOKENS,
+        temperature=0.35 if coding_mode or workspace_project else 0.8,
+        tools=[types.Tool(function_declarations=[
+            types.FunctionDeclaration(name="workspace_list_files", description="List files in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={})),
+            types.FunctionDeclaration(name="workspace_read_file", description="Read a UTF-8 text file from the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
+            types.FunctionDeclaration(name="workspace_write_file", description="Create or replace a UTF-8 text file in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING), "content": types.Schema(type=types.Type.STRING)}, required=["path", "content"])),
+            types.FunctionDeclaration(name="workspace_delete_file", description="Delete a file from the active private project only when explicitly requested.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
+        ])] if workspace_project and workspace_owner_id else None,
     )
+    response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
+    for _tool_round in range(8):
+        function_calls = getattr(response, "function_calls", None) or []
+        if not function_calls or not (workspace_project and workspace_owner_id):
+            break
+        candidate_content = response.candidates[0].content
+        contents.append(candidate_content)
+        function_parts = []
+        for function_call in function_calls:
+            try:
+                tool_result = ai_workspace_tool(
+                    int(workspace_owner_id), workspace_project,
+                    function_call.name, dict(function_call.args or {}),
+                )
+            except WorkspaceError as exc:
+                tool_result = {"error": str(exc)}
+            except Exception:
+                log.exception("AI workspace tool failed")
+                tool_result = {"error": "Workspace operation failed unexpectedly."}
+            function_parts.append(types.Part.from_function_response(
+                name=function_call.name, response={"result": tool_result},
+            ))
+        contents.append(types.Content(role="user", parts=function_parts))
+        response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
     answer = (response.text or "").strip()
     if not answer:
         answer = "I couldn't generate a response just now. Please try again."
