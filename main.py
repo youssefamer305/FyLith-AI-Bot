@@ -1076,8 +1076,9 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
                         int(workspace_owner_id), workspace_project,
                         function_call.name, dict(function_call.args or {}),
                     )
-            except (WorkspaceError, GitHubRunnerError) as exc:
-                tool_result = {"error": str(exc)}
+            except (WorkspaceError, GitHubRunnerError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                log.warning("Workspace tool failed: %s", exc)
+                tool_result = {"error": str(exc) or "The remote build service could not be reached."}
             except Exception:
                 log.exception("AI workspace tool failed")
                 tool_result = {"error": "Workspace operation failed unexpectedly."}
