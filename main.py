@@ -1032,6 +1032,39 @@ async def generate_reply(user_id, display_name, message, guild_id=None):
     return answer
 
 
+def workspace_setting(guild_id, key, default=""):
+    row = db.execute("SELECT setting_value FROM bot_settings WHERE setting_key=?", (f"workspace:{guild_id}:{key}",)).fetchone()
+    return row[0] if row else default
+
+
+def set_workspace_setting(guild_id, key, value):
+    db.execute("INSERT INTO bot_settings(setting_key, setting_value) VALUES(?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value", (f"workspace:{guild_id}:{key}", str(value)))
+    db.commit()
+
+
+def workspace_role_allowed(member):
+    if member.guild_permissions.administrator or member.id in OWNER_IDS:
+        return True
+    booster_role = member.guild.premium_subscriber_role
+    if booster_role and booster_role in member.roles:
+        return True
+    rows = db.execute("SELECT role_id FROM workspace_allowed_roles WHERE guild_id=?", (str(member.guild.id),)).fetchall()
+    allowed = {int(row[0]) for row in rows}
+    return any(role.id in allowed for role in member.roles)
+
+
+def workspace_manager(member):
+    if member.guild_permissions.administrator or member.id in OWNER_IDS:
+        return True
+    rows = db.execute("SELECT role_id FROM workspace_manager_roles WHERE guild_id=?", (str(member.guild.id),)).fetchall()
+    manager_ids = {int(row[0]) for row in rows}
+    return any(role.id in manager_ids for role in member.roles)
+
+
+def workspace_project_for_thread(thread_id):
+    return db.execute("SELECT guild_id, owner_id, project_name FROM workspace_projects WHERE thread_id=?", (str(thread_id),)).fetchone()
+
+
 class WorkspaceCommands(app_commands.Group):
     def __init__(self):
         super().__init__(name="workspace", description="Manage your private coding projects")
