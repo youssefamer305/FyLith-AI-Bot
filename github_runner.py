@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+import zipfile
+from io import BytesIO
 from urllib.parse import quote
 
 import aiohttp
@@ -121,7 +123,7 @@ async def start_github_build(
         workflow_url = f"https://github.com/{repository}/actions/workflows/{workflow}"
         run_url = workflow_url
         runs_url = f"{API_ROOT}/repos/{repository}/actions/workflows/{quote(workflow, safe='')}/runs?per_page=10"
-        for _ in range(6):
+        for _ in range(10):
             await asyncio.sleep(2)
             try:
                 result = await _request(session, "GET", runs_url, expected=(200,))
@@ -133,6 +135,7 @@ async def start_github_build(
                             "kind": kind,
                             "run_url": run_url,
                             "status": run.get("status", "queued"),
+                            "run_id": run.get("id"),
                         }
             except GitHubRunnerError:
                 break
@@ -143,3 +146,56 @@ async def start_github_build(
         "run_url": run_url,
         "status": "dispatched",
     }
+
+async def get_build_run(token: str, repository: str, run_id: int) -> dict:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token.strip()}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "FyLith-AI-Workspace",
+    }
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
+        return await _request(
+            session, "GET",
+            f"{API_ROOT}/repos/{repository}/actions/runs/{int(run_id)}",
+            expected=(200,),
+        )
+
+
+async def get_build_logs(token: str, repository: str, run_id: int) -> str:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token.strip()}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "FyLith-AI-Workspace",
+    }
+    timeout = aiohttp.ClientTimeout(total=45)
+    async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
+        jobs = await _request(
+            session, "GET",
+            f"{API_ROOT}/repos/{repository}/actions/runs/{int(run_id)}/jobs?per_page=50",
+            expected=(200,),
+        )
+        build_job = next(
+            (job for job in jobs.get("jobs", []) if "Build untrusted project" in job.get("name", "")),
+            None,
+        )
+        if not build_job:
+            return "No build-job log was available."
+        url = f"{API_ROOT}/repos/{repository}/actions/jobs/{build_job['id']}/logs"
+        async with session.get(url) as response:
+            if response.status != 200:
+                return f"GitHub could not provide build logs (HTTP {response.status})."
+            payload = await response.read()
+        try:
+            with zipfile.ZipFile(BytesIO(payload)) as archive:
+                chunks = []
+                for name in archive.namelist():
+                    if name.endswith("/"):
+                        continue
+                    chunks.append(archive.read(name).decode("utf-8", errors="replace"))
+                return "\\n".join(chunks)[-12000:]
+        except zipfile.BadZipFile:
+            return payload.decode("utf-8", errors="replace")[-12000:]
+
