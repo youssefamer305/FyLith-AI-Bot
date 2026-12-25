@@ -22,6 +22,10 @@ class GitHubRunnerValidationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GitHubRunnerError):
             await start_github_build(b"zip", "python", "token", repository="invalid")
 
+    async def test_rejects_unsupported_java_version(self):
+        with self.assertRaises(GitHubRunnerError):
+            await start_github_build(b"zip", "gradle", "token", java_version="19")
+
 
 if __name__ == "__main__":
     unittest.main()
