@@ -49,6 +49,8 @@ RATE_LIMIT_WINDOW = max(5, int(os.getenv("RATE_LIMIT_WINDOW", "30")))
 AI_CONCURRENCY = max(1, int(os.getenv("AI_CONCURRENCY", "3")))
 BACKUP_INTERVAL = max(3600, int(os.getenv("BACKUP_INTERVAL_SECONDS", "21600")))
 STARTED_AT = time.time()
+LAST_AI_STATUS = "not_checked"
+LAST_AI_CHECK = None
 
 BASE_SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
@@ -198,7 +200,7 @@ async def health(_request):
         log.exception("Health check database query failed")
     discord_ok = client.is_ready()
     healthy = database_ok and discord_ok
-    payload = {"status": "ok" if healthy else "degraded", "service": "fylith-ai-bot", "discord_connected": discord_ok, "database_connected": database_ok, "uptime_seconds": int(time.time() - STARTED_AT), "model": MODEL}
+    payload = {"status": "ok" if healthy else "degraded", "service": "fylith-ai-bot", "discord_connected": discord_ok, "database_connected": database_ok, "ai_provider_status": LAST_AI_STATUS, "last_ai_check": LAST_AI_CHECK, "uptime_seconds": int(time.time() - STARTED_AT), "model": MODEL}
     return web.json_response(payload, status=200 if healthy else 503)
 
 
@@ -253,8 +255,14 @@ async def generate_with_retry(**kwargs):
     for attempt in range(3):
         try:
             async with ai_semaphore:
-                return await ai.aio.models.generate_content(**kwargs)
+                response = await ai.aio.models.generate_content(**kwargs)
+                global LAST_AI_STATUS, LAST_AI_CHECK
+                LAST_AI_STATUS = "ok"
+                LAST_AI_CHECK = int(time.time())
+                return response
         except Exception as exc:
+            LAST_AI_STATUS = "error"
+            LAST_AI_CHECK = int(time.time())
             status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
             transient = status in (408, 409, 429, 500, 502, 503, 504) or isinstance(
                 exc, (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, ConnectionError)
@@ -280,8 +288,11 @@ def create_database_backup():
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     destination_path = BACKUP_DIR / f"fylith-{stamp}.sqlite3"
-    with sqlite3.connect(destination_path) as destination:
+    destination = sqlite3.connect(destination_path)
+    try:
         db.backup(destination)
+    finally:
+        destination.close()
     backups = sorted(BACKUP_DIR.glob("fylith-*.sqlite3"), key=lambda path: path.stat().st_mtime, reverse=True)
     for old_backup in backups[7:]:
         old_backup.unlink(missing_ok=True)
@@ -449,6 +460,7 @@ async def handle_owner_command(message):
         embed = discord.Embed(title="FyLith AI — Owner Dashboard", color=discord.Color.blurple())
         embed.add_field(name="Runtime", value=f"{'Online' if client.is_ready() else 'Connecting'}\n{hours}h {minutes}m {seconds}s", inline=True)
         embed.add_field(name="AI model", value=MODEL, inline=True)
+        embed.add_field(name="Gemini status", value=LAST_AI_STATUS.replace("_", " ").title(), inline=True)
         embed.add_field(name="Database", value="Connected" if db.execute("SELECT 1").fetchone() else "Unavailable", inline=True)
         embed.add_field(name="Messages", value=f"{total_messages:,}", inline=True)
         embed.add_field(name="Users", value=f"{total_users:,}", inline=True)
