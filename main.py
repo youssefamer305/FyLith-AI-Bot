@@ -1072,7 +1072,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             + "Inspect existing files before editing, preserve working code, and make coherent multi-file changes. "
             + "Use the tools to perform requested file changes rather than merely printing code in chat. "
             + "Never claim a change was made unless the tool confirms it. Do not delete files unless explicitly requested. "
-            + ("You can start isolated Python test or Gradle build jobs through the configured GitHub Actions runner when the user explicitly asks. Use the build tool only for an explicit build/test request, choose the correct supported kind, and share the returned Actions URL. The build runs on an ephemeral GitHub-hosted runner, not inside this bot. If the build integration is unavailable or the project needs another build system, explain the limitation and provide exact commands." if RUNNER_GITHUB_TOKEN else "Remote build execution is not configured. Do not claim to run builds or tests; provide exact local build/test commands and state that execution is unavailable.")
+            + ("You can start isolated Python test or Gradle build jobs through the configured GitHub Actions runner when the user explicitly asks. Use the build tool only for an explicit build/test request, choose the correct supported kind, inspect the Gradle configuration and Minecraft version to select Java 17, 21, or 25 when applicable, and share the returned Actions URL. The build runs on an ephemeral GitHub-hosted runner, not inside this bot. If the build integration is unavailable or the project needs another build system, explain the limitation and provide exact commands." if RUNNER_GITHUB_TOKEN else "Remote build execution is not configured. Do not claim to run builds or tests; provide exact local build/test commands and state that execution is unavailable.")
         )
     generation_config = types.GenerateContentConfig(
         system_instruction=system_prompt,
@@ -1085,7 +1085,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             types.FunctionDeclaration(name="workspace_delete_file", description="Delete a file from the active private project only when explicitly requested.", parameters=types.Schema(type=types.Type.OBJECT, properties={"path": types.Schema(type=types.Type.STRING)}, required=["path"])),
             types.FunctionDeclaration(name="workspace_search_files", description="Search text in UTF-8 files in the active private project.", parameters=types.Schema(type=types.Type.OBJECT, properties={"query": types.Schema(type=types.Type.STRING)}, required=["query"])),
             types.FunctionDeclaration(name="workspace_move_file", description="Move or rename a file inside the active private project without overwriting another file.", parameters=types.Schema(type=types.Type.OBJECT, properties={"source_path": types.Schema(type=types.Type.STRING), "target_path": types.Schema(type=types.Type.STRING)}, required=["source_path", "target_path"])),
-            types.FunctionDeclaration(name="workspace_build_project", description="Start an isolated Python test or Gradle build for the active private project only when the user explicitly requests a build or test.", parameters=types.Schema(type=types.Type.OBJECT, properties={"kind": types.Schema(type=types.Type.STRING, enum=["python", "gradle"])}, required=["kind"])),
+            types.FunctionDeclaration(name="workspace_build_project", description="Start an isolated Python test or Gradle build for the active private project only when the user explicitly requests a build or test.", parameters=types.Schema(type=types.Type.OBJECT, properties={"kind": types.Schema(type=types.Type.STRING, enum=["python", "gradle"]), "java_version": types.Schema(type=types.Type.STRING, enum=["17", "21", "25"])}, required=["kind"])),
         ])] if workspace_project and workspace_owner_id else None,
     )
     response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
@@ -1110,10 +1110,12 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
                     if recent_builds >= 3:
                         raise WorkspaceError("Build limit reached: each user can start up to 3 builds per hour.")
                     build_kind = str((function_call.args or {}).get("kind", ""))
+                    build_java_version = str((function_call.args or {}).get("java_version", "21"))
                     archive = export_project(int(workspace_owner_id), workspace_project).getvalue()
                     tool_result = await start_github_build(
                         archive, build_kind, RUNNER_GITHUB_TOKEN,
                         RUNNER_GITHUB_REPOSITORY, RUNNER_GITHUB_WORKFLOW,
+                        build_java_version,
                     )
                     if tool_result.get("run_id") and workspace_channel_id:
                         task = asyncio.create_task(monitor_workspace_build(
