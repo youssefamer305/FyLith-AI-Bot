@@ -757,10 +757,12 @@ class AICommands(app_commands.Group):
     @app_commands.command(name="knowledge", description="Add or remove trusted server reference information")
     @app_commands.describe(action="Whether to add or remove a knowledge entry", content="The server information to add or the exact text to remove")
     @app_commands.choices(action=[app_commands.Choice(name="Add", value="add"), app_commands.Choice(name="Remove", value="remove"), app_commands.Choice(name="List", value="list")])
-    @app_commands.checks.has_permissions(administrator=True)
     async def knowledge(self, interaction: discord.Interaction, action: app_commands.Choice[str], content: str = ""):
         if interaction.guild_id is None:
             await interaction.response.send_message("This command can only be used inside a server.", ephemeral=True)
+            return
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only server administrators can manage the AI knowledge base.", ephemeral=True)
             return
         if action.value == "add":
             value = content.strip()
@@ -789,10 +791,12 @@ class AICommands(app_commands.Group):
     @app_commands.command(name="safety", description="Set this server's AI safety level (administrators only)")
     @app_commands.describe(mode="Choose standard or stricter AI responses for this server")
     @app_commands.choices(mode=[app_commands.Choice(name="Standard", value="standard"), app_commands.Choice(name="Strict", value="strict")])
-    @app_commands.checks.has_permissions(administrator=True)
     async def safety(self, interaction: discord.Interaction, mode: app_commands.Choice[str]):
         if interaction.guild_id is None:
             await interaction.response.send_message("This command can only be used inside a server.", ephemeral=True)
+            return
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Only server administrators can change AI safety settings.", ephemeral=True)
             return
         set_server_safety_mode(interaction.guild_id, mode.value)
         await interaction.response.send_message(f"FyLith AI safety mode is now **{mode.value}** for this server.", ephemeral=True)
