@@ -66,5 +66,18 @@ class StickerSupportTests(unittest.TestCase):
         self.assertEqual(normalize_custom_emoji_shortcodes(value, guild), value)
 
 
+    def test_unavailable_custom_emoji_is_not_emitted(self):
+        from types import SimpleNamespace
+        from sticker_support import normalize_custom_emoji_shortcodes
+
+        guild = SimpleNamespace(emojis=[
+            SimpleNamespace(name="fysad", id=12345, animated=False, available=False),
+        ])
+        self.assertEqual(
+            normalize_custom_emoji_shortcodes(":fysad:", guild),
+            ":fysad:",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
