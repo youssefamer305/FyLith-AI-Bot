@@ -40,7 +40,7 @@ def normalize_custom_emoji_shortcodes(text, guild):
         replacements[name.casefold()] = markup
     if not replacements:
         return text
-    pattern = __import__("re").compile(r"(?<![<\\w:]):([A-Za-z0-9_]{2,32}):(?!\\w)")
+    pattern = __import__("re").compile(r"(?<![<\w:]):([A-Za-z0-9_]{2,32}):(?!\w)")
     return pattern.sub(lambda match: replacements.get(match.group(1).casefold(), match.group(0)), text)
 
 
