@@ -25,7 +25,7 @@ from workspace import (
     search_files, move_file,
 )
 from github_runner import GitHubRunnerError, get_build_logs, get_build_run, start_github_build
-from sticker_support import sticker_metadata, summarize_lottie_json
+from sticker_support import sticker_metadata, summarize_lottie_json, normalize_custom_emoji_shortcodes
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("discord-ai")
@@ -456,12 +456,13 @@ def format_guild_emoji_context(guild_id):
         if not emoji.available:
             continue
         markup = f"<a:{emoji.name}:{emoji.id}>" if emoji.animated else f"<:{emoji.name}:{emoji.id}>"
-        entries.append(f":{emoji.name}: = {markup}")
+        entries.append(f"{emoji.name}: {markup}")
     if not entries:
         return ""
     return (
-        "\nCustom emojis available in this Discord server. You may use these exact forms naturally when relevant; "
-        "never invent emoji IDs or markup, and do not spam emojis:\n" + "\n".join(entries)
+        "\nCustom emojis available in this Discord server. Use only the exact Discord markup shown after each name. "
+        "Never output colon aliases such as :name: because Discord does not render those as custom emoji. "
+        "Never invent emoji IDs or markup, and do not spam emojis:\n" + "\n".join(entries)
     )
 
 
@@ -1055,7 +1056,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
         web_context = format_web_sources(web_results)
         if web_context:
             message.append(types.Part.from_text(text=web_context))
-    coding_mode = is_coding_request(original_user_text)
+    coding_mode = is_coding_request(original_user_text) or bool(workspace_project)
     system_prompt = (
         BASE_SYSTEM_PROMPT
         + "\nThe user's preferred style mode is: " + mode + ". " + MODES[mode]
@@ -1104,7 +1105,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
         ])] if workspace_project and workspace_owner_id else None,
     )
     response = await generate_with_retry(model=MODEL, contents=contents, config=generation_config)
-    for _tool_round in range(8):
+    for _tool_round in range(16):
         function_calls = getattr(response, "function_calls", None) or []
         if not function_calls or not (workspace_project and workspace_owner_id):
             break
@@ -1787,6 +1788,7 @@ async def on_message(message):
             if use_channel_context:
                 channel_context[message.channel.id].append(f"FyLith: {answer[:500]}")
             last_bot_replies[(message.channel.id, message.author.id)] = time.monotonic()
+            answer = normalize_custom_emoji_shortcodes(answer, message.guild)
             for index, part in enumerate(split_message(answer)):
                 # Ping the original author on the first chunk only; avoid repeated pings for long replies.
                 is_first_chunk = index == 0
