@@ -128,12 +128,13 @@ async def start_github_build(
         workflow_url = f"https://github.com/{repository}/actions/workflows/{workflow}"
         run_url = workflow_url
         runs_url = f"{API_ROOT}/repos/{repository}/actions/workflows/{quote(workflow, safe='')}/runs?per_page=10"
-        for _ in range(10):
+        for _ in range(30):
             await asyncio.sleep(2)
             try:
                 result = await _request(session, "GET", runs_url, expected=(200,))
                 for run in result.get("workflow_runs", []):
-                    if job_id in (run.get("display_title") or ""):
+                    title = str(run.get("display_title") or run.get("name") or "")
+                    if job_id in title:
                         run_url = run.get("html_url") or workflow_url
                         return {
                             "job_id": job_id,
@@ -144,7 +145,7 @@ async def start_github_build(
                             "run_id": run.get("id"),
                         }
             except GitHubRunnerError:
-                break
+                await asyncio.sleep(2)
 
     return {
         "job_id": job_id,
@@ -202,7 +203,7 @@ async def get_build_logs(token: str, repository: str, run_id: int) -> str:
                     if name.endswith("/"):
                         continue
                     chunks.append(archive.read(name).decode("utf-8", errors="replace"))
-                return "\\n".join(chunks)[-12000:]
+                return "\n".join(chunks)[-12000:]
         except zipfile.BadZipFile:
             return payload.decode("utf-8", errors="replace")[-12000:]
 
