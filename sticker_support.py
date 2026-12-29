@@ -1,28 +1,24 @@
 """Discord sticker metadata and Lottie structure helpers.
 
-These helpers provide useful semantic context when Discord stickers are not
-ordinary raster images. They do not attempt to execute animation payloads.
+These helpers provide semantic context when a sticker is not a raster image.
+They inspect data only; they never execute animation payloads.
 """
 import json
-import re
 
 
 def sticker_metadata(sticker):
-    """Return concise, safe metadata exposed by discord.py for a sticker."""
+    """Return concise metadata exposed by discord.py for a sticker."""
     fields = []
-    name = getattr(sticker, "name", None)
-    description = getattr(sticker, "description", None)
-    tags = getattr(sticker, "tags", None)
-    sticker_id = getattr(sticker, "id", None)
+    for label, value, limit in (
+        ("Name", getattr(sticker, "name", None), 100),
+        ("Creator description", getattr(sticker, "description", None), 300),
+        ("Discord tags", getattr(sticker, "tags", None), 200),
+    ):
+        if value:
+            fields.append(f"{label}: {str(value)[:limit]}")
     fmt = getattr(sticker, "format", None)
-    fmt_name = getattr(fmt, "name", None) or str(fmt or "unknown")
-    if name:
-        fields.append(f"Name: {str(name)[:100]}")
-    if description:
-        fields.append(f"Creator description: {str(description)[:300]}")
-    if tags:
-        fields.append(f"Discord tags: {str(tags)[:200]}")
-    fields.append(f"Format: {fmt_name}")
+    fields.append(f"Format: {getattr(fmt, 'name', None) or str(fmt or 'unknown')}")
+    sticker_id = getattr(sticker, "id", None)
     if sticker_id:
         fields.append(f"Sticker ID: {sticker_id}")
     return " | ".join(fields)
@@ -34,64 +30,58 @@ def summarize_lottie_json(payload, max_chars=3500):
         data = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
         return "The sticker uses Lottie vector animation, but its animation data could not be parsed."
-
     if not isinstance(data, dict):
         return "The sticker uses Lottie vector animation with an unrecognized data structure."
 
-    width, height = data.get("w"), data.get("h")
-    fps, frames = data.get("fr"), data.get("op")
     details = []
+    width, height = data.get("w"), data.get("h")
+    fps, end_frame = data.get("fr"), data.get("op")
     if isinstance(width, (int, float)) and isinstance(height, (int, float)):
         details.append(f"Canvas: {int(width)}x{int(height)}")
-    if isinstance(fps, (int, float)) and isinstance(frames, (int, float)) and fps > 0:
-        details.append(f"Duration: {max(0, (frames - (data.get('ip') or 0)) / fps):.2f}s")
+    if isinstance(fps, (int, float)) and isinstance(end_frame, (int, float)) and fps > 0:
+        start_frame = data.get("ip", 0)
+        if not isinstance(start_frame, (int, float)):
+            start_frame = 0
+        details.append(f"Duration: {max(0, (end_frame - start_frame) / fps):.2f}s")
 
-    layer_names, text_values, shape_names, colors = [], [], [], []
+    names, text_values, colors = [], [], []
 
     def walk(value, depth=0):
-        if depth > 12 or len(layer_names) + len(text_values) + len(shape_names) > 120:
+        if depth > 12 or len(names) + len(text_values) > 100:
             return
         if isinstance(value, dict):
             name = value.get("nm")
-            if isinstance(name, str) and name.strip():
-                target = shape_names if value.get("ty") in (sh, gr, rc, el, sr, fl, st, gf, gs, tr) else layer_names
-                if name not in target and len(target) < 30:
-                    target.append(name[:80])
+            if isinstance(name, str) and name.strip() and name not in names and len(names) < 30:
+                names.append(name[:80])
             text_data = value.get("t")
             if isinstance(text_data, dict):
-                for keyframe in text_data.get("d", {}).get("k", [])[:8] if isinstance(text_data.get("d"), dict) else []:
+                document = text_data.get("d")
+                keyframes = document.get("k", []) if isinstance(document, dict) else []
+                for keyframe in keyframes[:8] if isinstance(keyframes, list) else []:
                     text_doc = keyframe.get("s", {}) if isinstance(keyframe, dict) else {}
                     text_value = text_doc.get("t") if isinstance(text_doc, dict) else None
                     if isinstance(text_value, str) and text_value.strip() and text_value not in text_values:
                         text_values.append(text_value[:120])
             color = value.get("c")
-            if isinstance(color, dict):
-                raw = color.get("k")
-                if isinstance(raw, list) and len(raw) >= 3 and all(isinstance(x, (int, float)) for x in raw[:3]):
-                    rgb = [max(0, min(255, round(x * 255))) for x in raw[:3]]
-                    color_hex = "#{:02X}{:02X}{:02X}".format(*rgb)
-                    if color_hex not in colors and len(colors) < 12:
-                        colors.append(color_hex)
+            raw = color.get("k") if isinstance(color, dict) else None
+            if isinstance(raw, list) and len(raw) >= 3 and all(isinstance(x, (int, float)) for x in raw[:3]):
+                rgb = [max(0, min(255, round(x * 255))) for x in raw[:3]]
+                hex_color = "#{:02X}{:02X}{:02X}".format(*rgb)
+                if hex_color not in colors and len(colors) < 12:
+                    colors.append(hex_color)
             for child in value.values():
                 walk(child, depth + 1)
         elif isinstance(value, list):
             for child in value[:250]:
                 walk(child, depth + 1)
 
-    # Lottie shape type codes are numeric; use the names and text nodes as clues.
-    sh, gr, rc, el, sr, fl, st, gf, gs, tr = 4, gr, 5,  ellipse, 7, 1, 2,  gradient,  gradient,  transform
-    # Avoid relying on those symbolic constants: inspect generic names and text nodes.
     walk(data.get("layers", []))
-    if layer_names:
-        details.append("Layer names: " + ", ".join(layer_names[:20]))
-    if shape_names:
-        details.append("Shape labels: " + ", ".join(shape_names[:20]))
+    if names:
+        details.append("Layer/shape names: " + ", ".join(names[:25]))
     if text_values:
         details.append("Visible text strings: " + " | ".join(text_values[:15]))
     if colors:
-        details.append("Main vector colors: " + ", ".join(colors))
-
+        details.append("Vector colors: " + ", ".join(colors))
     if not details:
         details.append("The payload contains vector animation data but no readable labels.")
-    result = "Lottie sticker structure (not a rendered image): " + "; ".join(details)
-    return result[:max_chars]
+    return ("Lottie sticker structure (not a rendered image): " + "; ".join(details))[:max_chars]
