@@ -25,6 +25,7 @@ from workspace import (
     search_files, move_file,
 )
 from github_runner import GitHubRunnerError, get_build_logs, get_build_run, start_github_build
+from sticker_support import sticker_metadata, summarize_lottie_json
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("discord-ai")
@@ -773,7 +774,7 @@ async def handle_ai_character_command(message):
     )
 
 
-def prepare_visual_frames(image_bytes, max_frames=3):
+def prepare_visual_frames(image_bytes, max_frames=4):
     """Convert supported images/animated GIFs into Gemini-friendly PNG frames."""
     frames = []
     with Image.open(BytesIO(image_bytes)) as source:
@@ -781,7 +782,7 @@ def prepare_visual_frames(image_bytes, max_frames=3):
         if frame_count <= 1:
             selected = [0]
         else:
-            selected = sorted(set((0, frame_count // 2, frame_count - 1)))[:max_frames]
+            selected = sorted(set((0, frame_count // 4, frame_count // 2, (frame_count * 3) // 4, frame_count - 1)))[:max_frames]
         for frame_index in selected:
             source.seek(frame_index)
             frame = source.convert("RGB")
@@ -841,16 +842,30 @@ async def build_user_parts(message):
     for sticker in list(message.stickers)[:3]:
         if visual_count >= 8:
             break
+        sticker_name = getattr(sticker, "name", "unknown")
+        metadata = sticker_metadata(sticker)
+        parts.append(types.Part.from_text(
+            text=(
+                "Discord sticker metadata (use as supporting clues, not as a substitute for visual evidence): "
+                + metadata
+                + ". When describing the sticker, identify the visible subject, action/gesture, facial expression, "
+                  "emotion or tone, symbols, and any readable text. Separate what is clearly visible from guesses."
+            )
+        ))
         try:
             sticker_format = getattr(sticker, "format", None)
-            if sticker_format == discord.StickerFormatType.lottie:
-                parts.append(types.Part.from_text(text=f"[Sticker '{sticker.name}' uses Discord's Lottie animation format, which cannot be decoded as an image here.]"))
+            format_name = (getattr(sticker_format, "name", None) or str(sticker_format or "")).lower()
+            if "lottie" in format_name or str(getattr(sticker_format, "value", "")) == "3":
+                lottie_data = await download_visual(sticker.url, max_bytes=2 * 1024 * 1024)
+                parts.append(types.Part.from_text(text=summarize_lottie_json(lottie_data)))
                 continue
             data = await download_visual(sticker.url)
-            await add_visual(f"Discord sticker '{sticker.name}'", data)
+            await add_visual(f"Discord sticker '{sticker_name}'", data)
         except Exception:
-            log.exception("Could not process Discord sticker %s", getattr(sticker, "name", "unknown"))
-            parts.append(types.Part.from_text(text=f"[Could not load Discord sticker '{sticker.name}'.]"))
+            log.exception("Could not process Discord sticker %s", sticker_name)
+            parts.append(types.Part.from_text(
+                text=f"[The sticker '{sticker_name}' could not be downloaded. Use its Discord metadata above if available.]"
+            ))
 
     custom_emojis = re.findall(r"<a?:([A-Za-z0-9_]+):(\d+)>", message.content)
     seen_emoji_ids = set()
