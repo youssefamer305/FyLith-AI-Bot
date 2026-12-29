@@ -39,5 +39,32 @@ class StickerSupportTests(unittest.TestCase):
         self.assertIn("could not be parsed", summarize_lottie_json(b"not json"))
 
 
+    def test_custom_emoji_shortcode_is_converted_to_discord_markup(self):
+        from types import SimpleNamespace
+        from sticker_support import normalize_custom_emoji_shortcodes
+
+        guild = SimpleNamespace(emojis=[
+            SimpleNamespace(name="fysad", id=12345, animated=False, available=True),
+            SimpleNamespace(name="fyangle", id=67890, animated=True, available=True),
+        ])
+        result = normalize_custom_emoji_shortcodes(
+            "That is sad :fysad: and animated :fyangle:!", guild
+        )
+        self.assertEqual(
+            result,
+            "That is sad <:fysad:12345> and animated <a:fyangle:67890>!",
+        )
+
+    def test_unknown_and_existing_emoji_markup_are_preserved(self):
+        from types import SimpleNamespace
+        from sticker_support import normalize_custom_emoji_shortcodes
+
+        guild = SimpleNamespace(emojis=[
+            SimpleNamespace(name="fysad", id=12345, animated=False, available=True),
+        ])
+        value = "Unknown :not_here: and existing <:fysad:12345>"
+        self.assertEqual(normalize_custom_emoji_shortcodes(value, guild), value)
+
+
 if __name__ == "__main__":
     unittest.main()
