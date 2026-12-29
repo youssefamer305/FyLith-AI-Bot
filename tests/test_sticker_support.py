@@ -79,5 +79,14 @@ class StickerSupportTests(unittest.TestCase):
         )
 
 
+    def test_shortcode_is_unchanged_without_guild_context(self):
+        from sticker_support import normalize_custom_emoji_shortcodes
+
+        self.assertEqual(
+            normalize_custom_emoji_shortcodes(":fysad:", None),
+            ":fysad:",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
