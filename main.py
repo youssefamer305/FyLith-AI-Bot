@@ -1086,7 +1086,7 @@ async def generate_reply(user_id, display_name, message, guild_id=None, workspac
             + ". You have tools to list, read, search, create, update, move, and delete files in THIS project only. "
             + "Search the project before changing unfamiliar code, and use safe move operations when reorganizing files. "
             + "Inspect existing files before editing, preserve working code, and make coherent multi-file changes. "
-            + "Use the tools to perform requested file changes rather than merely printing code in chat. "
+            + "For a new project request, do not stop at a plan or a README: create the complete practical project structure and implement the requested files in coherent batches. " + "Use the tools to perform requested file changes rather than merely printing code in chat. "
             + "Never claim a change was made unless the tool confirms it. Do not delete files unless explicitly requested. "
             + ("You can start isolated Python test or Gradle build jobs through the configured GitHub Actions runner when the user explicitly asks. Use the build tool only for an explicit build/test request, choose the correct supported kind, inspect the Gradle configuration and Minecraft version to select Java 17, 21, or 25 when applicable, and share the returned Actions URL. The build runs on an ephemeral GitHub-hosted runner, not inside this bot. If the build integration is unavailable or the project needs another build system, explain the limitation and provide exact commands." if RUNNER_GITHUB_TOKEN else "Remote build execution is not configured. Do not claim to run builds or tests; provide exact local build/test commands and state that execution is unavailable.")
         )
