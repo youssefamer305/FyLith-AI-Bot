@@ -24,6 +24,26 @@ def sticker_metadata(sticker):
     return " | ".join(fields)
 
 
+def normalize_custom_emoji_shortcodes(text, guild):
+    """Replace model-produced :name: aliases with real Discord custom emoji markup."""
+    if not text or guild is None:
+        return text
+    replacements = {}
+    for emoji in getattr(guild, "emojis", ()):
+        if not getattr(emoji, "available", True):
+            continue
+        name = getattr(emoji, "name", None)
+        emoji_id = getattr(emoji, "id", None)
+        if not name or not emoji_id:
+            continue
+        markup = f"<a:{name}:{emoji_id}>" if getattr(emoji, "animated", False) else f"<:{name}:{emoji_id}>"
+        replacements[name.casefold()] = markup
+    if not replacements:
+        return text
+    pattern = __import__("re").compile(r"(?<![<\\w:]):([A-Za-z0-9_]{2,32}):(?!\\w)")
+    return pattern.sub(lambda match: replacements.get(match.group(1).casefold(), match.group(0)), text)
+
+
 def summarize_lottie_json(payload, max_chars=3500):
     """Summarize Lottie vector metadata without executing or rendering it."""
     try:
